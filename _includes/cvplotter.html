@@ -1,0 +1,56 @@
+<div id="cv" data-script="{{ '/public/py/cv.py' | relative_url }}" data-sd="{{ '/public/py/sd.py' | relative_url }}">
+  <p>Choose one or more cyclic voltammetry text files from <strong>CH Instruments</strong> or <strong>EC-Lab</strong>. The format is detected automatically, and files from both can be plotted together. Data is stored locally.</p>
+  <p><input type="file" id="cv-files" accept=".txt,.csv,.mpt,.dat" multiple aria-label="CV data files"></p>
+
+  <fieldset id="cv-options" style="border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
+    <legend>Plot options</legend>
+    <p><label>Reference potential (V) <input type="number" id="cv-ref" value="0" step="any" style="width:8rem"></label>
+       <span class="note">Subtracted from every potential, e.g. the Fc<sup>+/0</sup> E<sub>1/2</sub> measured vs. your reference electrode.</span></p>
+    <p><label>Reference label <input type="text" id="cv-reflabel" value="Fc^+/Fc" size="12"></label>
+       <label>Current unit
+        <select id="cv-unit">
+          <option value="1e6" selected>µA</option>
+          <option value="1e3">mA</option>
+          <option value="1e9">nA</option>
+          <option value="1">A</option>
+        </select></label></p>
+    <p><label><input type="checkbox" id="cv-flip"> Invert current sign (not normally needed: data are converted to the IUPAC convention)</label></p>
+    <p><label><input type="checkbox" id="cv-sr"> Scan rate dependence (peak current vs. square root of scan rate). Runs the baseline fit.</label></p>
+    <p><label>Background electrolysis current in the baseline fit
+        <select id="cv-elec"><option value="auto" selected>Automatic</option><option value="off">Off</option><option value="on">On</option></select></label>
+       <span class="note">An exponential term for solvent or substrate oxidation/reduction that grows toward the scan limit. Automatic keeps it only when it clearly improves the fit.</span></p>
+    <p><label><input type="checkbox" id="cv-bl"> Show the baselines used for each peak (dotted line, with the measured peak height)</label></p>
+    <p><label><input type="checkbox" id="cv-sd"> Show the semiderivative of each fitted cycle with the individual fit components.</label></p>
+  </fieldset>
+
+  <div id="cv-win" style="display:none; border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
+    <p>Peak windows (optional): keep only peaks whose potential lies inside the window (on the plotted potential axis, after the reference correction). Leave blank to keep every detected peak.</p>
+    <p><label>Cathodic window (V): from <input type="number" id="cv-cl" step="any" style="width:6rem"></label>
+       <label>to <input type="number" id="cv-ch" step="any" style="width:6rem"></label></p>
+    <p><label>Anodic window (V): from <input type="number" id="cv-al" step="any" style="width:6rem"></label>
+       <label>to <input type="number" id="cv-ah" step="any" style="width:6rem"></label></p>
+  </div>
+
+  <div id="cv-sd-panel" style="display:none; margin-bottom:1rem">
+    <p class="note">Semiderivative (grey) of each selected cycle with the total fit, the background (capacitive current) and each Pearson IV peak.</p>
+    <div id="cv-sd-plots"></div>
+  </div>
+
+  <div id="cv-sr-panel" style="display:none; border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
+    <p class="note">Enter each file's scan rate in its box below (automatically filled if in file name). The peak current of every <em>selected</em> segment is measured against a baseline from the semiderivative fit of SD-fitter (<a href="https://doi.org/10.1021/acs.analchem.5c07228">Macedo et al., <em>Anal. Chem.</em> 2026, 98, 6217</a>): the capacitive current and every other wave are subtracted from each peak. Each cycle is fitted independently. Segments of one file are averaged (error bars show the standard deviation).</p>
+    <div id="cv-sr-plot"></div>
+    <p id="cv-sr-text" class="note" role="status"></p>
+    <p><button type="button" id="cv-sr-png">Save PNG</button> <button type="button" id="cv-sr-svg">Save SVG</button></p>
+  </div>
+
+  <div id="cv-list"></div>
+  <p id="cv-status" class="note" role="status"></p>
+  <div id="cv-plot"></div>
+  <p>
+    <button type="button" id="cv-png">Save PNG</button>
+    <button type="button" id="cv-svg">Save SVG</button>
+  </p>
+</div>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script src="{{ '/public/js/cvplotter.js' | relative_url }}"></script>

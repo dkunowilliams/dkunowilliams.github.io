@@ -1,0 +1,69 @@
+<div id="uv">
+  <p>Choose one or more UV-Vis files (CSV). Cary files with several spectra, each as a wavelength and absorbance column pair, are read automatically; so are simple wavelength + absorbance files.</p>
+  <p><input type="file" id="uv-files" accept=".csv,.txt,.dat,.tsv" multiple aria-label="UV-Vis data files"></p>
+
+  <p><strong>Mode:</strong>
+    <label><input type="radio" name="uv-mode" id="uv-mode-single" checked> Single spectra</label>
+    <label style="margin-left:1rem"><input type="radio" name="uv-mode" id="uv-mode-kin"> Kinetics</label></p>
+
+  <fieldset style="border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
+    <legend>Plot options</legend>
+    <p><label>Minimum wavelength (nm) <input type="number" id="uv-min" step="any" style="width:7rem"></label>
+       <label>Maximum wavelength (nm) <input type="number" id="uv-max" step="any" style="width:7rem"></label>
+       <span class="note">Leave blank to plot the full range.</span></p>
+    <p class="note">Single spectra: a spectrum is plotted as molar absorptivity (ε, M<sup>−1</sup> cm<sup>−1</sup>) when you enter its concentration; the path length is taken as 1 cm if left blank. Otherwise it is plotted in a.u. If both kinds are shown, the a.u. spectra use the right-hand axis.</p>
+  </fieldset>
+
+  <fieldset id="uv-kin-panel" style="border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem; display:none">
+    <legend>Kinetics</legend>
+    <p class="note">Choose a Cary kinetics file above. The spectra are its “Wavelength (nm)” / “Abs” column pairs, and the kinetic trace is its “Time (min)” / “Abs” column pair.</p>
+    <p id="uv-kin-file-row" style="display:none"><label>File <select id="uv-kin-file"></select></label></p>
+    <p id="uv-kin-trace-row" style="display:none"><label>Time/Abs column <select id="uv-kin-trace"></select></label></p>
+
+    <p><strong>Spectra</strong>
+       <span class="note">First spectrum in blue, last in red, intermediate spectra in thin gray.</span></p>
+    <p><label>Skip first <input type="number" id="uv-kin-skip-start" min="0" step="1" value="0" style="width:4rem"></label> spectra
+       <label style="margin-left:1rem">and last <input type="number" id="uv-kin-skip-end" min="0" step="1" value="0" style="width:4rem"></label> spectra</p>
+    <p><label>Plot every <input type="number" id="uv-kin-every" min="1" step="1" value="3" style="width:4rem"></label> intermediate spectrum
+       <label style="margin-left:1rem"><input type="checkbox" id="uv-kin-legend"> Show legend</label></p>
+    <p><label>Absorbance axis min <input type="number" id="uv-kin-ymin" step="any" style="width:6rem"></label>
+       <label>max <input type="number" id="uv-kin-ymax" step="any" style="width:6rem"></label>
+       <span class="note">Wavelength limits are set under Plot options. Leave blank for automatic limits.</span></p>
+    <p><label>Concentration (optional) <input type="number" id="uv-kin-conc" min="0" step="any" style="width:7rem"></label>
+       <select id="uv-kin-unit"><option value="M">M</option><option value="mM" selected>mM</option><option value="µM">µM</option></select>
+       <label style="margin-left:1rem">Path length (cm) <input type="number" id="uv-kin-path" min="0" step="any" placeholder="1" style="width:5rem"></label>
+       <span class="note">With a concentration the spectra are plotted as ε; otherwise as absorbance.</span></p>
+
+    <p><strong>Fits</strong>
+       <span class="note">Zero order: <i>A</i> against <i>t</i>. First order: ln|<i>A</i> − <i>A</i><sub>∞</sub>| against <i>t</i>. Second order: 1/|<i>A</i> − <i>A</i><sub>∞</sub>| against <i>t</i>. Inside each graph: the fitted equation, <i>R</i><sup>2</sup>, the rate constant <i>k</i>. The text is placed where it touches no data; if there is no free spot, the y-axis is extended to make room.</span></p>
+    <p><label>Time zero <input type="number" id="uv-kin-zero" step="any" value="0" style="width:6rem"></label>
+       <span class="note">Subtracted from every time in the Time/Abs column (same unit as the file).</span></p>
+    <p><label><i>A</i><sub>∞</sub> <input type="number" id="uv-kin-inf" step="any" style="width:6rem"></label>
+       <span class="note">Leave blank to use the largest absorbance in the file (smallest if the signal falls). A typed value must be at or beyond that end of the data.</span></p>
+    <p>Fit range (time, same unit as the Time/Abs column; blank = all points):</p>
+    <p style="margin-left:1rem">Zero order from <input type="number" id="uv-kin-w0-from" step="any" style="width:5rem"> to <input type="number" id="uv-kin-w0-to" step="any" style="width:5rem"></p>
+    <p style="margin-left:1rem">First order from <input type="number" id="uv-kin-w1-from" step="any" style="width:5rem"> to <input type="number" id="uv-kin-w1-to" step="any" style="width:5rem"></p>
+    <p style="margin-left:1rem">Second order from <input type="number" id="uv-kin-w2-from" step="any" style="width:5rem"> to <input type="number" id="uv-kin-w2-to" step="any" style="width:5rem">
+       <span class="note">Points outside a range are shown in light gray and are not fitted.</span></p>
+    <p id="uv-kin-info" class="note" role="status"></p>
+  </fieldset>
+
+  <div id="uv-list"></div>
+  <p id="uv-status" class="note" role="status">Ready. Choose a file.</p>
+  <div id="uv-plot"></div>
+  <p>
+    <button type="button" id="uv-png">Save PNG</button>
+    <button type="button" id="uv-svg">Save SVG</button>
+  </p>
+
+  <div id="uv-fits" style="display:none">
+    <h4>Kinetic fits</h4>
+    <div id="uv-kin-plot" style="height:1300px"></div>
+    <p>
+      <button type="button" id="uv-kin-png">Save fits PNG</button>
+      <button type="button" id="uv-kin-svg">Save fits SVG</button>
+    </p>
+  </div>
+</div>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script src="{{ '/public/js/uvvis.js' | relative_url }}"></script>

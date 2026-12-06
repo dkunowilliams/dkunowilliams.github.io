@@ -1,0 +1,29 @@
+<div id="ir">
+  <p>Choose one or more infrared spectra: Bruker OPUS files (<code>.0</code>, <code>.1</code>, …) or text files (<code>.txt</code>, <code>.dpt</code>, <code>.csv</code>) with wavenumber in the first column and intensity in the next.</p>
+  <p><input type="file" id="ir-files" multiple aria-label="IR spectrum files"></p>
+
+  <fieldset style="border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
+    <legend>Plot options</legend>
+    <p><label>Minimum wavenumber (cm<sup>−1</sup>) <input type="number" id="ir-min" step="any" style="width:7rem"></label>
+       <label>Maximum wavenumber (cm<sup>−1</sup>) <input type="number" id="ir-max" step="any" style="width:7rem"></label>
+       <span class="note">Leave blank to plot the full range.</span></p>
+    <p><label>Plot as
+      <select id="ir-mode">
+        <option value="A">Absorbance</option>
+        <option value="T">Transmittance (0–1)</option>
+        <option value="P">Transmittance (%)</option>
+      </select></label>
+      <span class="note">Every spectrum is converted to this quantity (A = −log<sub>10</sub> T). The type of each file is detected automatically; correct it below if it is wrong.</span></p>
+  </fieldset>
+
+  <div id="ir-list"></div>
+  <p id="ir-status" class="note" role="status">Ready. Choose a file.</p>
+  <div id="ir-plot"></div>
+  <p>
+    <button type="button" id="ir-png">Save PNG</button>
+    <button type="button" id="ir-svg">Save SVG</button>
+    <button type="button" id="ir-csv">Save data (CSV)</button>
+  </p>
+</div>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script src="{{ '/public/js/irspec.js' | relative_url }}"></script>
