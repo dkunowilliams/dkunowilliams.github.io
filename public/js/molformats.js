@@ -302,7 +302,7 @@ export function readRes(text, options = {}) {
     el: a.el, label: a.label, frac: a.frac, pos: M3.vec(cell.A, a.frac), U: a.U, uiso: a.uiso, sym: false, dg: a.part,
   }));
   const out = options.grow !== false ? completeBySymmetry(asu, ops, cell, options.tol ?? 0.45) : asu;
-  return finishStructure(out, { kind: 'res', title, cell, tol: options.tol ?? 0.45, asuCount: asu.length });
+  return finishStructure(out, { kind: 'res', title, cell, ops, tol: options.tol ?? 0.45, asuCount: asu.length });
 }
 
 /** Read a CIF: the first data block with atom positions. Returns a structure (see top of file). */
@@ -365,7 +365,7 @@ export function readCif(text, options = {}) {
   const ops = opText.map(parseSymop).filter(Boolean);
   const atoms = fractional && options.grow !== false ? completeBySymmetry(asu, ops, cell, options.tol ?? 0.45) : asu;
   const name = block.name || '';
-  return finishStructure(atoms, { kind: 'cif', title: name, cell, tol: options.tol ?? 0.45, asuCount: asu.length });
+  return finishStructure(atoms, { kind: 'cif', title: name, cell, ops: fractional ? ops : null, tol: options.tol ?? 0.45, asuCount: asu.length });
 }
 
 // ---- Bonds
@@ -475,16 +475,159 @@ export function finishStructure(atoms, meta) {
       if (canBond(a, atoms[j], d, tol)) bonds.push([i, j]);
     });
   });
-  // fragments by union-find
+  return Object.assign({ atoms, bonds, frags: fragmentsOf(atoms, bonds) }, meta);
+}
+
+/** Connected pieces (molecules, ions) of the bond graph, largest first; sets atom.frag. */
+export function fragmentsOf(atoms, bonds) {
   const parent = atoms.map((_, i) => i);
-  const find = i => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const find = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
   bonds.forEach(([i, j]) => { const a = find(i), b = find(j); if (a !== b) parent[a] = b; });
   const groups = new Map();
   atoms.forEach((_, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(i); });
   const frags = [...groups.values()].sort((x, y) => y.length - x.length).map(list => ({ atoms: list, formula: formula(list.map(i => atoms[i].el)) }));
   frags.forEach((f, k) => f.atoms.forEach(i => { atoms[i].frag = k; }));
-  return Object.assign({ atoms, bonds, frags }, meta);
+  return frags;
 }
+
+/**
+ * Crystal packing: every molecule of the structure under every symmetry operation, moved by whole cells so that
+ * its centre lies in the unit cell (n = 1) or in a block of n x n x n cells. Returns a new structure, or null for
+ * a structure without cell and symmetry. Stops at maxAtoms (structure.truncated is then true).
+ */
+export function packStructure(s, n = 1, maxAtoms = 6000) {
+  if (!s.cell || !s.ops || !s.ops.length) return null;
+  const { A, Ainv } = s.cell;
+  const mols = s.frags.map(f => f.atoms.map(i => s.atoms[i]).filter(a => a.frac));
+  const out = [], centres = [];
+  let truncated = false;
+  for (const op of s.ops) {
+    const isIdentity = op.W.join() === '1,0,0,0,1,0,0,0,1' && op.w.every(v => Math.abs(v) < 1e-9);
+    const Rc = M3.mul(M3.mul(A, op.W), Ainv);
+    for (const mol of mols) {
+      if (!mol.length) continue;
+      const fr = mol.map(a => M3.vec(op.W, a.frac).map((v, k) => v + op.w[k]));
+      const c = [0, 1, 2].map(k => fr.reduce((t, f) => t + f[k], 0) / fr.length);
+      const base = c.map(v => -Math.floor(v + 1e-6));
+      for (let tx = 0; tx < n; tx++) for (let ty = 0; ty < n; ty++) for (let tz = 0; tz < n; tz++) {
+        const sh = [base[0] + tx, base[1] + ty, base[2] + tz];
+        const centre = M3.vec(A, [c[0] + sh[0], c[1] + sh[1], c[2] + sh[2]]);
+        if (centres.some(q => q.n === mol.length && dist(q.p, centre) < 0.3)) continue;
+        if (out.length + mol.length > maxAtoms) { truncated = true; continue; }
+        centres.push({ p: centre, n: mol.length });
+        const same = isIdentity && sh.every(v => v === 0);
+        mol.forEach((a, k) => {
+          const f = [fr[k][0] + sh[0], fr[k][1] + sh[1], fr[k][2] + sh[2]];
+          out.push(Object.assign({}, a, {
+            frac: f, pos: M3.vec(A, f), sym: same ? a.sym : true,
+            U: a.U ? M3.mul(M3.mul(Rc, a.U), M3.T(Rc)) : null,
+          }));
+        });
+      }
+    }
+  }
+  const meta = Object.assign({}, s, { packed: n, truncated });
+  delete meta.atoms; delete meta.bonds; delete meta.frags;
+  return finishStructure(out, meta);
+}
+
+const DONORS = new Set(['N', 'O', 'F']);
+const ACCEPTORS = new Set(['N', 'O', 'F', 'Cl', 'Br', 'I', 'S']);
+const vdwOf = el => (ELEMENTS[el] || ELEMENTS.X).vdw;
+function neighbourLists(s) {
+  const nb = s.atoms.map(() => []);
+  s.bonds.forEach(([i, j]) => { nb[i].push(j); nb[j].push(i); });
+  return nb;
+}
+
+/**
+ * Hydrogen bonds D-H...A: H bonded to N, O or F; acceptor N, O, F, S or a halogen; H...A shorter than the sum of
+ * the van der Waals radii and D-H...A at least minAngle degrees. Returns [{ d, h, a, dist, angle }] (atom indices).
+ */
+export function hydrogenBonds(s, minAngle = 120, visibleOnly = null) {
+  const nb = neighbourLists(s);
+  const g = grid(s.atoms.map(a => a.pos), vdwOf('H') + Math.max(...[...ACCEPTORS].map(vdwOf)));
+  const out = [];
+  s.atoms.forEach((h, hi) => {
+    if (h.el !== 'H' || (visibleOnly && !visibleOnly(hi))) return;
+    const di = nb[hi].find(j => DONORS.has(s.atoms[j].el));
+    if (di === undefined) return;
+    g.near(h.pos, ai => {
+      const a = s.atoms[ai];
+      if (ai === di || !ACCEPTORS.has(a.el) || nb[hi].includes(ai) || (visibleOnly && !visibleOnly(ai))) return;
+      if (a.dg && h.dg && a.dg !== h.dg) return; // different disorder parts
+      const d = dist(h.pos, a.pos);
+      if (d > vdwOf('H') + vdwOf(a.el) || d < 1.2) return;
+      const ang = angle(s.atoms[di].pos, h.pos, a.pos);
+      if (ang < minAngle) return;
+      out.push({ d: di, h: hi, a: ai, dist: d, angle: ang, da: dist(s.atoms[di].pos, a.pos) });
+    });
+  });
+  return out;
+}
+
+/** Contacts of the given atoms shorter than the sum of the van der Waals radii plus extra, excluding atoms bonded to them or to a common neighbour. */
+export function closeContacts(s, indices, extra = 0, visibleOnly = null) {
+  const nb = neighbourLists(s);
+  const reach = 2 * Math.max(...s.atoms.map(a => vdwOf(a.el))) + Math.max(0, extra);
+  const g = grid(s.atoms.map(a => a.pos), reach);
+  const out = [], seen = new Set();
+  for (const i of indices) {
+    const a = s.atoms[i];
+    const near13 = new Set([i, ...nb[i], ...nb[i].flatMap(j => nb[j])]);
+    g.near(a.pos, j => {
+      if (near13.has(j) || (visibleOnly && !visibleOnly(j))) return;
+      const b = s.atoms[j];
+      const d = dist(a.pos, b.pos);
+      if (d > vdwOf(a.el) + vdwOf(b.el) + extra || d < 0.5) return;
+      const key = i < j ? i + '-' + j : j + '-' + i;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ i, j, dist: d, sum: vdwOf(a.el) + vdwOf(b.el) });
+    });
+  }
+  return out.sort((x, y) => (x.dist - x.sum) - (y.dist - y.sum));
+}
+
+/** Least-squares plane through points: { centroid, normal, rms, max } (deviations in Å). */
+export function fitPlane(points) {
+  const n = points.length;
+  const c = [0, 1, 2].map(k => points.reduce((t, p) => t + p[k], 0) / n);
+  const S = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  points.forEach(p => { const d = sub(p, c); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) S[i * 3 + j] += d[i] * d[j]; });
+  const e = eigSym(S);
+  const k = [0, 1, 2].reduce((m, x) => (e.values[x] < e.values[m] ? x : m), 0);
+  const normal = e.vectors[k];
+  const devs = points.map(p => dot(sub(p, c), normal));
+  return { centroid: c, normal, rms: Math.sqrt(devs.reduce((t, d) => t + d * d, 0) / n), max: Math.max(...devs.map(Math.abs)), devs };
+}
+/** Angle between two planes (0-90 degrees). */
+export function planeAngle(p, q) { return Math.acos(Math.min(1, Math.abs(dot(p.normal, q.normal)))) * 180 / Math.PI; }
+
+/**
+ * Coordination geometry of atom i from the bond list: neighbours with distances, every L-M-L angle and the
+ * shape indices tau4 and tau4' (four-coordinate: 0 square planar, 1 tetrahedral) or tau5 (five-coordinate:
+ * 0 square pyramidal, 1 trigonal bipyramidal).
+ */
+export function coordination(s, i) {
+  const nb = neighbourLists(s)[i].slice().sort((x, y) => dist(s.atoms[i].pos, s.atoms[x].pos) - dist(s.atoms[i].pos, s.atoms[y].pos));
+  const p = s.atoms[i].pos;
+  const bonds = nb.map(j => ({ j, dist: dist(p, s.atoms[j].pos) }));
+  const angles = [];
+  for (let x = 0; x < nb.length; x++) for (let y = x + 1; y < nb.length; y++) angles.push({ j: nb[x], k: nb[y], angle: angle(s.atoms[nb[x]].pos, p, s.atoms[nb[y]].pos) });
+  const big = angles.map(a => a.angle).sort((x, y) => y - x);
+  const out = { atom: i, bonds, angles, cn: nb.length };
+  if (nb.length === 4) {
+    const [b, a] = big; // the two largest angles, b >= a
+    const t = Math.acos(-1 / 3) * 180 / Math.PI; // tetrahedral angle, 109.47
+    out.tau4 = (360 - (a + b)) / (360 - 2 * t);
+    out.tau4p = (b - a) / (360 - t) + (180 - b) / (180 - t);
+  } else if (nb.length === 5) {
+    out.tau5 = (big[0] - big[1]) / 60;
+  }
+  return out;
+}
+
 
 /** Hill formula: C, then H, then the rest alphabetically (alphabetical throughout if there is no carbon). */
 export function formula(els) {

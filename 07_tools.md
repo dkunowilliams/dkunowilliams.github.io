@@ -10,10 +10,9 @@ description: Tools of Derek Kuno-Williams.
 
 <p class="note">Each tool runs in your browser and your files never leave your computer. Select a tool to open it, then choose files or drag them onto the tool.</p>
 
-<!-- Plotly must load before the tool scripts below, which check for it as soon as they run. -->
-<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
-
 <div class="tools-wide">
+
+{% include figsettings.html %}
 
 <details class="disclosure tool" id="tool-cv">
   <summary><span class="role">Cyclic voltammetry plotter</span><span class="org">Plot CH Instruments and EC-Lab voltammograms, with baseline-corrected peak currents, semiderivative fitting and peak current against the square root of scan rate.</span></summary>
@@ -42,6 +41,9 @@ description: Tools of Derek Kuno-Williams.
 
 </div>
 
+<!-- toolloader.js loads each tool's libraries (Plotly, three.js, Pyodide) only when its section is opened -->
+<script src="{{ '/public/js/figexport.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
+<script src="{{ '/public/js/toolloader.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
 <script src="{{ '/public/js/toolreset.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
 <script src="{{ '/public/js/samples.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
 <script src="{{ '/public/js/dropfiles.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>

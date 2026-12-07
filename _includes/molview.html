@@ -2,6 +2,8 @@
   <p>Open a crystal structure (<code>.cif</code>, or SHELX <code>.res</code> / <code>.ins</code>) or coordinates (<code>.xyz</code>). Volumetric data from <code>orca_plot</code> (<code>.cube</code>, <code>.cub</code>) can be added on top as isosurfaces. Files stay on your computer.</p>
   <p><input type="file" id="mv-files" data-drop accept=".cif,.res,.ins,.xyz,.cube,.cub" multiple aria-label="Structure and cube files">
      <button type="button" class="tool-reset" data-reset-tool="mv" data-tool-name="structure viewer">Reset tool</button></p>
+  <p class="sample-row">No data at hand? <button type="button" class="sample-btn" data-sample-input="mv-files" data-sample-files="{{ '/public/samples/example-structure.cif' | relative_url }}" data-sample-names="Example structure.cif">Try example data</button>
+     <span class="sample-note">(crystal structure, CIF; <a class="sample-link" href="{{ '/public/samples/example-structure.cif' | relative_url }}" download>download the example file</a>)</span></p>
   <p id="mv-status" class="note" role="status">Ready. Choose a file.</p>
 
   <div class="mv-view" id="mv-view"><div class="mv-tip" id="mv-tip"></div></div>
@@ -48,6 +50,14 @@
     <p><label><input type="checkbox" id="mv-show-h" checked> Show H atoms</label>
        <label><input type="checkbox" id="mv-grow" checked> Complete molecules by symmetry (CIF, RES)</label>
        <label>Background <input type="color" id="mv-bg" value="#ffffff"></label></p>
+    <p><label><input type="checkbox" id="mv-cell"> Unit cell</label>
+       <label>Packing
+       <select id="mv-pack">
+         <option value="0">Molecules only</option>
+         <option value="1">Fill the unit cell</option>
+         <option value="2">2 × 2 × 2 cells</option>
+       </select></label>
+       <label><input type="checkbox" id="mv-hbonds"> Hydrogen bonds</label></p>
     <p><button type="button" id="mv-fit">Reset view</button>
        <span id="mv-axes" hidden>View along <button type="button" data-axis="0">a</button> <button type="button" data-axis="1">b</button> <button type="button" data-axis="2">c</button></span></p>
   </fieldset>
@@ -68,6 +78,15 @@
     <p><label>Color for selected atoms <input type="color" id="mv-sel-color" value="#c4520a"></label>
        <button type="button" id="mv-color-sel">Apply</button>
        <button type="button" id="mv-reset-colors">Reset all colors</button></p>
+    <p class="note">Bonds: select two atoms to add a bond between them, or two or more to change the bonds among them.</p>
+    <p><button type="button" id="mv-bond-add">Add bond</button>
+       <button type="button" id="mv-bond-del">Remove bonds</button>
+       <button type="button" id="mv-bond-dash">Make dashed</button>
+       <button type="button" id="mv-bond-solid">Make solid</button>
+       <button type="button" id="mv-bond-reset">Undo all bond changes</button></p>
+    <p><label><input type="checkbox" id="mv-contacts"> Show close contacts of the selected atoms</label>
+       <label>(shorter than the sum of van der Waals radii plus <input type="number" id="mv-contact-extra" value="0" min="-1" max="2" step="0.1"> Å)</label></p>
+    <p id="mv-contact-info" class="note"></p>
   </fieldset>
 
   <fieldset class="mv-box">
@@ -80,6 +99,24 @@
       <tbody></tbody>
     </table>
     <p><button type="button" id="mv-meas-csv">Save measurements (CSV)</button></p>
+
+    <p class="mv-sub">Planes</p>
+    <p><button type="button" id="mv-plane">Add plane through the selected atoms</button>
+       <span class="note">(3 or more atoms; least-squares plane)</span></p>
+    <table class="mv-table" id="mv-plane-table" hidden>
+      <thead><tr><th>Plane</th><th>Atoms</th><th>RMS deviation</th><th>Largest deviation</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <table class="mv-table" id="mv-plane-pairs" hidden>
+      <thead><tr><th>Planes</th><th>Angle between them</th><th>Centroid–centroid</th></tr></thead>
+      <tbody></tbody>
+    </table>
+
+    <p class="mv-sub">Coordination geometry</p>
+    <p><button type="button" id="mv-geom">Geometry around the selected atom</button>
+       <button type="button" id="mv-geom-csv">Save geometry (CSV)</button>
+       <span class="note">(bonds, angles and the shape indices τ<sub>4</sub>, τ<sub>4</sub>′ or τ<sub>5</sub>)</span></p>
+    <div id="mv-geom-out"></div>
   </fieldset>
 
   <fieldset class="mv-box">
@@ -90,14 +127,13 @@
 
   <fieldset class="mv-box">
     <legend>Save the image</legend>
-    <p><label>Width (pixels) <input type="number" id="mv-width" min="200" max="8000" step="100" value="2400" style="width:6rem"></label>
-       <label>Resolution (dpi) <input type="number" id="mv-dpi" min="72" max="2400" step="1" value="600" style="width:5rem"></label>
-       <label><input type="checkbox" id="mv-transparent"> Transparent background</label></p>
+    <p><label><input type="checkbox" id="mv-transparent"> Transparent background</label>
+       <span class="note" id="mv-size-note"></span></p>
     <p><button type="button" id="mv-png">Save PNG</button>
        <button type="button" id="mv-tiff">Save TIFF</button>
        <button type="button" id="mv-svg">Save SVG</button>
        <button type="button" id="mv-glb">Save 3D model (GLB)</button></p>
-    <p class="note">PNG and TIFF are rendered at the width given, with the same view and proportions as the viewer. SVG is a vector drawing of the atoms, bonds, labels and surfaces (surfaces are drawn opaque). GLB is a 3D model for PowerPoint, Blender or other 3D viewers. Selection highlights are left out of all of them.</p>
+    <p class="note">Size, resolution and font come from the figure export settings at the top of the page; with no height set there, images keep the viewer's proportions. SVG is a vector drawing of the atoms, bonds, labels and surfaces (surfaces are drawn opaque). GLB is a 3D model for PowerPoint, Blender or other 3D viewers. Selection highlights are left out of all of them.</p>
   </fieldset>
 </div>
 <script type="importmap">
@@ -106,4 +142,5 @@
     "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="{{ '/public/js/molview.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
+<!-- loaded when the section is opened (public/js/toolloader.js) -->
+<script type="text/x-lazy" data-proofer-ignore data-src="{{ '/public/js/molview.js' | relative_url }}?v={{ site.time | date: '%s' }}" data-module></script>

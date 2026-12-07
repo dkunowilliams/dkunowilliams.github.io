@@ -692,3 +692,13 @@ figcaption {
 .mv-table th, .mv-table td { padding: .15rem .6rem; border-bottom: 1px solid #e3e3e3; text-align: left; }
 .mv-cube { margin: .4rem 0; padding: .3rem .6rem; border-left: 3px solid var(--accent); background: #fafafa; }
 #mv button.mv-small { font-size: .8rem; padding: .05rem .45rem; }
+
+/* Shared figure export settings (public/js/figexport.js) */
+
+.fig-settings-body { padding: .2rem .2rem .4rem; }
+.fig-settings-body p { margin: .35rem 0; text-align: left; hyphens: none; -webkit-hyphens: none; }
+.fig-settings-body label { margin-right: .9rem; white-space: nowrap; }
+.fig-settings-body input[type=number] { width: 4.5rem; }
+#mv p.mv-sub { margin: .9rem 0 .2rem; font-weight: bold; }
+#mv input#mv-contact-extra { width: 3.5rem; }
+#mv .mv-swatch { display: inline-block; width: .8rem; height: .8rem; margin-right: .35rem; border-radius: 2px; vertical-align: -1px; }

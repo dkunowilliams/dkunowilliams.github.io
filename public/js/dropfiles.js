@@ -53,8 +53,11 @@
       var transfer = new DataTransfer();
       var count = input.multiple ? dropped.length : 1; // single-file tools take the first file
       for (var i = 0; i < count; i++) transfer.items.add(dropped[i]);
-      input.files = transfer.files;
-      input.dispatchEvent(new Event('change', { bubbles: true }));
+      // the tool's scripts may still be loading (toolloader.js) if the section was closed until now
+      (window.ToolLoader ? window.ToolLoader.ready(input) : Promise.resolve()).then(function () {
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }, function () {});
     });
   });
 

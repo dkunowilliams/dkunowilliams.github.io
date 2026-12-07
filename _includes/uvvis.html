@@ -69,4 +69,6 @@
     </p>
   </div>
 </div>
-<script src="{{ '/public/js/uvvis.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
+<!-- loaded when the section is opened (public/js/toolloader.js) -->
+<script type="text/x-lazy" data-proofer-ignore data-src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script type="text/x-lazy" data-proofer-ignore data-src="{{ '/public/js/uvvis.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>

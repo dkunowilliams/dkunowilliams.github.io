@@ -7,8 +7,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import {
   ELEMENTS, M3, eigSym, readCif, readRes, readXyz, readCube, finishStructure, cubeMatchesStructure,
-  isosurface, distance, angle, torsion,
-} from './molformats.js?v=3';
+  isosurface, distance, angle, torsion, packStructure, fragmentsOf, hydrogenBonds, closeContacts, fitPlane, planeAngle,
+  coordination,
+} from './molformats.js?v=4';
 
 const $ = id => document.getElementById(id);
 const toolRoot = $('mv');
@@ -24,6 +25,13 @@ let selection = [];          // atom indices in the order clicked
 let kept = [];               // kept measurements: { type, atoms: [i...], value }
 const cubes = [];            // { name, cube, iso, pos, neg, opacity, visible, meshes, el }
 let colors = {};             // element -> color (user overrides)
+let bondEdits = [];          // { a, b (atom keys), op: 'add' | 'remove' | 'dashed' | 'solid' }, re-applied after re-reading
+let planes = [];             // least-squares planes: { atoms: [i...], color }
+let lastGeometry = null;     // the coordination geometry shown, for the CSV
+const overlay = { cell: [], hb: [], contacts: [], planes: [] }; // what the 3D extras are, for the SVG
+const PLANE_COLORS = ['#e69f00', '#56b4e9', '#009e73', '#cc79a7', '#0072b2', '#d55e00'];
+const figSettings = () => (window.FigureExport ? window.FigureExport.settings() : { widthIn: 6, heightIn: null, dpi: 600, font: 'Arial', fontPt: 7 });
+const fontStack = () => `"${figSettings().font}", Helvetica, Arial, sans-serif`;
 let lastOctantKey = '';
 
 const opt = () => ({
@@ -41,6 +49,8 @@ const opt = () => ({
   showH: $('mv-show-h').checked,
   bg: $('mv-bg').value,
   showMeasures: $('mv-show-meas').checked,
+  cell: $('mv-cell').checked,
+  hbonds: $('mv-hbonds').checked,
 });
 const isOrtep = s => s === 'ortep' || s === 'classic';
 
@@ -72,7 +82,10 @@ const surfGroup = new THREE.Group();    // isosurfaces (exported)
 const labelGroup = new THREE.Group();   // atom labels
 const measureGroup = new THREE.Group(); // kept measurements
 const selGroup = new THREE.Group();     // selection highlights (never exported)
-scene.add(molGroup, surfGroup, labelGroup, measureGroup, selGroup);
+const extraGroup = new THREE.Group();   // unit cell and hydrogen bonds
+const planeGroup = new THREE.Group();   // least-squares planes
+const contactGroup = new THREE.Group(); // close contacts of the selected atoms
+scene.add(molGroup, surfGroup, labelGroup, measureGroup, selGroup, extraGroup, planeGroup, contactGroup);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = false;
@@ -240,16 +253,17 @@ function visible(a) { return !a.hidden && (a.el !== 'H' || $('mv-show-h').checke
 // ---------- labels (sprites drawn on top)
 const labelTextures = new Map();
 function labelTexture(text, color, halo, weight = 'bold') {
-  const key = text + color + halo + weight;
+  const family = fontStack();
+  const key = text + color + halo + weight + family;
   if (labelTextures.has(key)) return labelTextures.get(key);
   const px = 96;
   const c = document.createElement('canvas');
   const ctx = c.getContext('2d');
-  ctx.font = `${weight} ${px}px Helvetica, Arial, sans-serif`;
+  ctx.font = `${weight} ${px}px ${family}`;
   const pad = Math.round(px * 0.14);
   const w = Math.ceil(ctx.measureText(text).width) + 2 * pad;
   c.width = w; c.height = Math.ceil(px * 1.25);
-  ctx.font = `${weight} ${px}px Helvetica, Arial, sans-serif`;
+  ctx.font = `${weight} ${px}px ${family}`;
   ctx.textBaseline = 'middle';
   if (halo) { // outline in the background color keeps labels readable over bonds
     ctx.strokeStyle = halo; ctx.lineWidth = px * 0.2; ctx.lineJoin = 'round';
@@ -302,9 +316,35 @@ function updateOctants() {
   }
 }
 
+// ---------- cylinders, solid and dashed (bonds, hydrogen bonds, contacts, cell edges)
+const UP = new THREE.Vector3(0, 1, 0);
+function cylinder(group, p, q, r, mat) {
+  const a = new THREE.Vector3(...p), b = new THREE.Vector3(...q);
+  const dir = b.clone().sub(a);
+  const len = dir.length();
+  if (len < 1e-6) return;
+  const mesh = new THREE.Mesh(CYL, mat);
+  mesh.position.copy(a).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(UP, dir.normalize());
+  mesh.scale.set(r, len, r);
+  group.add(mesh);
+}
+function dashedCylinder(group, p, q, r, mat, dash = 0.17, gap = 0.12) {
+  const len = distance(p, q);
+  const n = Math.max(1, Math.round((len + gap) / (dash + gap)));
+  const step = len / n, on = step * dash / (dash + gap);
+  for (let k = 0; k < n; k++) {
+    const t0 = (k * step + (step - on) / 2) / len, t1 = t0 + on / len;
+    cylinder(group, [0, 1, 2].map(c => p[c] + (q[c] - p[c]) * t0), [0, 1, 2].map(c => p[c] + (q[c] - p[c]) * t1), r, mat);
+  }
+}
+const bondKey = (i, j) => (i < j ? i + '-' + j : j + '-' + i);
+const isDashed = (i, j) => Boolean(structure && structure.dashed && structure.dashed.has(bondKey(i, j)));
+
 // ---------- build the scene
 function rebuild() {
-  clearGroup(molGroup); clearGroup(labelGroup);
+  clearGroup(molGroup); clearGroup(labelGroup); clearGroup(extraGroup);
+  overlay.cell = []; overlay.hb = [];
   matCache.forEach(m => m.dispose()); matCache = new Map();
   octants.length = 0; lastOctantKey = '';
   scene.background = new THREE.Color(opt().bg);
@@ -346,21 +386,16 @@ function rebuild() {
   if (o.style !== 'space') {
     const single = o.bondMode === 'single' || (o.bondMode === 'auto' && isOrtep(o.style));
     const bondColor = o.bondMode === 'auto' && classic ? '#111111' : o.bondColor;
-    const up = new THREE.Vector3(0, 1, 0);
+    let dashedNow = false;
     const addCyl = (p, q, color) => {
-      const a = new THREE.Vector3(...p), b = new THREE.Vector3(...q);
-      const dir = b.clone().sub(a);
-      const len = dir.length();
-      if (len < 1e-6) return;
-      const mesh = new THREE.Mesh(CYL, single && classic ? material('lambert', color) : material('phong', color));
-      mesh.position.copy(a).addScaledVector(dir, 0.5);
-      mesh.quaternion.setFromUnitVectors(up, dir.normalize());
-      mesh.scale.set(o.bondR, len, o.bondR);
-      molGroup.add(mesh);
+      const mat = single && classic ? material('lambert', color) : material('phong', color);
+      if (dashedNow) dashedCylinder(molGroup, p, q, o.bondR * 0.8, mat, 0.13, 0.1);
+      else cylinder(molGroup, p, q, o.bondR, mat);
     };
     for (const [i, j] of structure.bonds) {
       if (!shapes[i] || !shapes[j]) continue;
       const a = atoms[i], b = atoms[j];
+      dashedNow = isDashed(i, j);
       if (single) addCyl(a.pos, b.pos, bondColor);
       else {
         const mid = [(a.pos[0] + b.pos[0]) / 2, (a.pos[1] + b.pos[1]) / 2, (a.pos[2] + b.pos[2]) / 2];
@@ -375,6 +410,42 @@ function rebuild() {
     labelGroup.add(labelSprite(displayLabel(a), o.labelColor, o.labelSize, a.pos, shapes[i].r + 0.06));
   });
 
+  // unit cell: a red, b green, c blue from the origin
+  if (o.cell && structure.cell) {
+    const A = structure.cell.A;
+    const r = Math.max(0.012, o.bondR * 0.3);
+    const P = f => M3.vec(A, f);
+    const corners = [];
+    for (let x = 0; x < 2; x++) for (let y = 0; y < 2; y++) for (let z = 0; z < 2; z++) corners.push([x, y, z]);
+    const axisColor = ['#d62728', '#2ca02c', '#1f77b4'];
+    corners.forEach(c => [0, 1, 2].forEach(k => {
+      if (c[k]) return;
+      const d = c.slice(); d[k] = 1;
+      const isAxis = c.every(v => v === 0);
+      const color = isAxis ? axisColor[k] : '#555555';
+      cylinder(extraGroup, P(c), P(d), isAxis ? r * 1.6 : r, material('basic', color));
+      overlay.cell.push({ p: P(c), q: P(d), color, r: isAxis ? r * 1.6 : r });
+    }));
+    ['a', 'b', 'c'].forEach((t, k) => {
+      const f = [0, 0, 0]; f[k] = 1.04;
+      extraGroup.add(labelSprite(t, axisColor[k], o.labelSize * 1.1, P(f), 0, 'centre'));
+      overlay.cell.push({ text: t, at: P(f), color: axisColor[k] });
+    });
+    extraGroup.add(labelSprite('O', '#333333', o.labelSize * 1.1, P([-0.03, -0.03, -0.03]), 0, 'centre'));
+    overlay.cell.push({ text: 'O', at: P([-0.03, -0.03, -0.03]), color: '#333333' });
+  }
+
+  // hydrogen bonds H...A
+  if (o.hbonds) {
+    const hb = hydrogenBonds(structure, 120, i => Boolean(shapes[i]));
+    const mat = material('basic', '#2b7bba');
+    hb.forEach(h => {
+      dashedCylinder(extraGroup, atoms[h.h].pos, atoms[h.a].pos, Math.max(0.02, o.bondR * 0.45), mat);
+      overlay.hb.push(h);
+    });
+    structure._hb = hb;
+  }
+
   rebuildSelection();
   rebuildMeasures();
   molGroup.updateMatrixWorld(true);
@@ -385,6 +456,7 @@ function rebuild() {
 function rebuildSelection() {
   clearGroup(selGroup);
   selection = selection.filter(i => structure && structure.atoms[i] && visible(structure.atoms[i]));
+  rebuildContacts();
   if (structure) {
     selection.forEach((i, n) => {
       const a = structure.atoms[i];
@@ -398,6 +470,29 @@ function rebuildSelection() {
   }
   updateMeasurePanel();
   requestRender();
+}
+
+function rebuildContacts() {
+  clearGroup(contactGroup);
+  overlay.contacts = [];
+  const info = $('mv-contact-info');
+  if (!$('mv-contacts').checked || !structure) { info.textContent = ''; return; }
+  if (!selection.length) { info.textContent = 'Select atoms to see their close contacts.'; return; }
+  const o = opt();
+  const extra = parseFloat($('mv-contact-extra').value) || 0;
+  const atoms = structure.atoms;
+  const list = closeContacts(structure, selection, extra, i => Boolean(atoms[i]._shape) && visible(atoms[i]));
+  const mat = new THREE.MeshBasicMaterial({ color: 0xd62728 });
+  list.forEach(c => {
+    dashedCylinder(contactGroup, atoms[c.i].pos, atoms[c.j].pos, Math.max(0.018, o.bondR * 0.4), mat, 0.12, 0.1);
+    const mid = [0, 1, 2].map(k => (atoms[c.i].pos[k] + atoms[c.j].pos[k]) / 2);
+    contactGroup.add(labelSprite(c.dist.toFixed(2), '#d62728', o.labelSize * 0.75, mid, 0.06, 'above'));
+    overlay.contacts.push(c);
+  });
+  const names = c => `${displayLabel(atoms[c.i])}···${displayLabel(atoms[c.j])} ${c.dist.toFixed(3)} Å`;
+  info.textContent = list.length
+    ? `${list.length} close contact${list.length === 1 ? '' : 's'} (shortest first, van der Waals sum in brackets): ` + list.slice(0, 12).map(c => `${names(c)} (${c.sum.toFixed(2)})`).join('; ') + (list.length > 12 ? '; …' : '') + '.'
+    : 'No contacts shorter than the van der Waals sum' + (extra ? ` plus ${extra} Å` : '') + '. Contacts to neighbouring molecules need Packing.';
 }
 
 function measureOf(list) {
@@ -425,7 +520,48 @@ function updateMeasurePanel() {
   $('mv-keep').disabled = !m;
 }
 
+function rebuildPlanes() {
+  clearGroup(planeGroup);
+  overlay.planes = [];
+  const body = $('mv-plane-table').querySelector('tbody'), pairs = $('mv-plane-pairs').querySelector('tbody');
+  body.replaceChildren(); pairs.replaceChildren();
+  $('mv-plane-table').hidden = !planes.length;
+  $('mv-plane-pairs').hidden = planes.length < 2;
+  if (!structure) return;
+  const fits = planes.map(pl => fitPlane(pl.atoms.map(i => structure.atoms[i].pos)));
+  planes.forEach((pl, k) => {
+    const f = fits[k];
+    const tr = document.createElement('tr');
+    const sw = `<span class="mv-swatch" style="background:${pl.color}"></span>`;
+    tr.innerHTML = `<td>${sw}${k + 1}</td><td></td><td>${f.rms.toFixed(4)} Å</td><td>${f.max.toFixed(4)} Å</td><td></td>`;
+    tr.children[1].textContent = pl.atoms.map(i => displayLabel(structure.atoms[i])).join(', ');
+    const del = document.createElement('button');
+    del.type = 'button'; del.textContent = 'Remove'; del.className = 'mv-small';
+    del.addEventListener('click', () => { planes.splice(k, 1); rebuildPlanes(); requestRender(); });
+    tr.children[4].append(del);
+    body.append(tr);
+    // a disc through the atoms, a little larger than they are
+    const n = new THREE.Vector3(...f.normal).normalize();
+    const c = new THREE.Vector3(...f.centroid);
+    let rad = 0;
+    pl.atoms.forEach(i => { const d = new THREE.Vector3(...structure.atoms[i].pos).sub(c); d.addScaledVector(n, -d.dot(n)); rad = Math.max(rad, d.length()); });
+    rad += 0.6;
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(rad, 64), new THREE.MeshBasicMaterial({ color: pl.color, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+    disc.position.copy(c);
+    disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+    disc.renderOrder = 4;
+    planeGroup.add(disc);
+    overlay.planes.push({ centroid: f.centroid, normal: f.normal, radius: rad, color: pl.color });
+  });
+  for (let x = 0; x < planes.length; x++) for (let y = x + 1; y < planes.length; y++) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${x + 1} / ${y + 1}</td><td>${planeAngle(fits[x], fits[y]).toFixed(2)}°</td><td>${distance(fits[x].centroid, fits[y].centroid).toFixed(3)} Å</td>`;
+    pairs.append(tr);
+  }
+}
+
 function rebuildMeasures() {
+  rebuildPlanes();
   clearGroup(measureGroup);
   const body = $('mv-meas-table').querySelector('tbody');
   body.replaceChildren();
@@ -496,8 +632,13 @@ function fitView(dir, upHint) {
   const pts = structure.atoms.filter(visible).map(a => a.pos);
   const all = pts.length ? pts : structure.atoms.map(a => a.pos);
   const c = [0, 1, 2].map(k => all.reduce((s, p) => s + p[k], 0) / all.length);
+  // with the unit cell shown, frame its corners as well
+  const corners = [];
+  if ($('mv-cell').checked && structure.cell) {
+    for (let x = 0; x < 2; x++) for (let y = 0; y < 2; y++) for (let z = 0; z < 2; z++) corners.push(M3.vec(structure.cell.A, [x, y, z]));
+  }
   let R = 0;
-  all.forEach(p => { R = Math.max(R, Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2])); });
+  all.concat(corners).forEach(p => { R = Math.max(R, Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2])); });
   R = Math.max(R + 1.6, 3);
   let viewDir, up;
   if (dir) { viewDir = new THREE.Vector3(...dir).normalize(); up = new THREE.Vector3(...(upHint || [0, 1, 0])); }
@@ -520,6 +661,11 @@ function fitView(dir, upHint) {
     const d = new THREE.Vector3(a.pos[0] - c[0], a.pos[1] - c[1], a.pos[2] - c[2]);
     const x = d.dot(right), y = d.dot(up);
     x0 = Math.min(x0, x - r); x1 = Math.max(x1, x + r); y0 = Math.min(y0, y - r); y1 = Math.max(y1, y + r);
+  });
+  corners.forEach(p => {
+    const d = new THREE.Vector3(p[0] - c[0], p[1] - c[1], p[2] - c[2]);
+    const x = d.dot(right), y = d.dot(up);
+    x0 = Math.min(x0, x - 0.3); x1 = Math.max(x1, x + 0.3); y0 = Math.min(y0, y - 0.3); y1 = Math.max(y1, y + 0.3);
   });
   const aspect = (view.clientWidth || 4) / (view.clientHeight || 3);
   const margin = 0.6 + (labelGroup.children.length ? opt().labelSize * 2.5 : 0);
@@ -544,11 +690,65 @@ function loadStructureText(name, text, kind) {
   const options = { grow: $('mv-grow').checked, tol: Number.isFinite(tol) ? tol : 0.45 };
   structure = kind === 'cif' ? readCif(text, options) : kind === 'res' ? readRes(text, options) : readXyz(text, options);
   structureFile = { name, text, kind };
+  const n = parseInt($('mv-pack').value, 10);
+  if (n > 0) {
+    const packed = packStructure(structure, n);
+    if (packed) structure = packed;
+  }
+  applyBondEdits(structure);
+}
+
+// ---------- bond editing (kept by atom label and position, so that the edits survive re-reading the file)
+const atomKey = a => a.label + '@' + a.pos.map(v => v.toFixed(2)).join(',');
+function applyOne(s, i, j, op) {
+  if (i === undefined || j === undefined || i === j) return;
+  const k = bondKey(i, j);
+  const at = s.bonds.findIndex(([x, y]) => bondKey(x, y) === k);
+  if (op === 'add' || op === 'dashed') {
+    if (at < 0) s.bonds.push([i, j]);
+    if (op === 'dashed') s.dashed.add(k);
+  } else if (op === 'remove') {
+    if (at >= 0) s.bonds.splice(at, 1);
+    s.dashed.delete(k);
+  } else if (op === 'solid') s.dashed.delete(k);
+}
+function applyBondEdits(s) {
+  s.dashed = new Set();
+  if (!bondEdits.length) return;
+  const index = new Map(s.atoms.map((a, i) => [atomKey(a), i]));
+  bondEdits.forEach(e => applyOne(s, index.get(e.a), index.get(e.b), e.op));
+  s.frags = fragmentsOf(s.atoms, s.bonds);
+}
+function editBonds(op) {
+  if (!structure || selection.length < 2) { say('Select two atoms first (or more, to change the bonds among them).'); return; }
+  let pairs;
+  if (op === 'add') {
+    if (selection.length !== 2) { say('Select exactly two atoms to add a bond between them.'); return; }
+    pairs = [[selection[0], selection[1]]];
+  } else {
+    const sel = new Set(selection);
+    pairs = structure.bonds.filter(([i, j]) => sel.has(i) && sel.has(j)).map(b => b.slice());
+    if (!pairs.length && op === 'dashed' && selection.length === 2) pairs = [[selection[0], selection[1]]];
+    if (!pairs.length) { say('There is no bond between the selected atoms.'); return; }
+  }
+  if (!structure.dashed) structure.dashed = new Set();
+  pairs.forEach(([i, j]) => {
+    bondEdits.push({ a: atomKey(structure.atoms[i]), b: atomKey(structure.atoms[j]), op });
+    applyOne(structure, i, j, op);
+  });
+  structure.frags = fragmentsOf(structure.atoms, structure.bonds);
+  renderFragments();
+  rebuild();
+  const what = { add: 'Added', remove: 'Removed', dashed: 'Dashed', solid: 'Made solid' }[op];
+  say(`${what}: ${pairs.map(([i, j]) => displayLabel(structure.atoms[i]) + '–' + displayLabel(structure.atoms[j])).join(', ')}. ${structure.frags.length} fragment${structure.frags.length === 1 ? '' : 's'}.`);
 }
 
 function afterStructure(keepView) {
   selection = [];
   kept = [];
+  planes = [];
+  lastGeometry = null;
+  $('mv-geom-out').replaceChildren();
   if (!keepView) colors = {};
   structure.atoms.forEach(a => { a.hidden = false; a.color = null; });
   renderElementList();
@@ -561,6 +761,8 @@ function afterStructure(keepView) {
   const aniso = structure.atoms.filter(a => a.U).length;
   const parts = [`${structure.atoms.length} atoms`, `${structure.frags.length} fragment${structure.frags.length === 1 ? '' : 's'}`];
   if (sym) parts.push(`${sym} generated by symmetry`);
+  if (structure.packed) parts.push(structure.packed === 1 ? 'packed in the unit cell' : 'packed in 2 × 2 × 2 cells');
+  if (structure.truncated) parts.push('packing stopped at 6000 atoms');
   if (structure.cell) parts.push(aniso ? `${aniso} with anisotropic displacement parameters` : 'no anisotropic displacement parameters (ORTEP styles draw isotropic spheres)');
   else parts.push('no displacement parameters, so ORTEP styles draw spheres');
   const npd = structure.atoms.filter(a => a.U && eigSym(a.U).values.some(v => v <= 1e-6)).map(a => a.label);
@@ -576,6 +778,7 @@ async function handleFiles(files) {
   try {
     if (struct) {
       say('Reading ' + struct.name + '…');
+      bondEdits = [];
       loadStructureText(struct.name, await readFileText(struct), /\.cif$/i.test(struct.name) ? 'cif' : /\.(res|ins)$/i.test(struct.name) ? 'res' : 'xyz');
       afterStructure(false);
     }
@@ -753,6 +956,76 @@ function renderCubeItem(entry) {
 ['mv-style', 'mv-prob', 'mv-atom-scale', 'mv-bond-r', 'mv-h-r', 'mv-bond-mode', 'mv-bond-color', 'mv-labels', 'mv-label-size', 'mv-label-color', 'mv-label-sym', 'mv-bg', 'mv-show-meas']
   .forEach(id => $(id).addEventListener('input', rebuild));
 $('mv-show-h').addEventListener('change', () => { rebuild(); });
+$('mv-cell').addEventListener('change', () => { rebuild(); fitView(); });
+$('mv-hbonds').addEventListener('change', () => {
+  rebuild();
+  if ($('mv-hbonds').checked && structure) {
+    const n = (structure._hb || []).length;
+    say(n ? `${n} hydrogen bond${n === 1 ? '' : 's'} (H···A shorter than the sum of van der Waals radii, D–H···A at least 120°; donors N, O, F).`
+      : 'No hydrogen bonds found (donors N–H, O–H, F–H; H···A shorter than the sum of van der Waals radii). Between molecules they need Packing.');
+  }
+});
+$('mv-pack').addEventListener('change', () => { if (structureFile && structureFile.text) { reread(); fitView(); } });
+$('mv-contacts').addEventListener('change', () => { rebuildContacts(); requestRender(); });
+$('mv-contact-extra').addEventListener('input', () => { rebuildContacts(); requestRender(); });
+$('mv-bond-add').addEventListener('click', () => editBonds('add'));
+$('mv-bond-del').addEventListener('click', () => editBonds('remove'));
+$('mv-bond-dash').addEventListener('click', () => editBonds('dashed'));
+$('mv-bond-solid').addEventListener('click', () => editBonds('solid'));
+$('mv-bond-reset').addEventListener('click', () => {
+  if (!bondEdits.length) { say('No bonds have been changed.'); return; }
+  bondEdits = [];
+  if (structureFile && structureFile.text) reread();
+  else if (structure) { structure = finishStructure(structure.atoms, Object.assign({}, structure)); structure.dashed = new Set(); afterStructure(true); }
+  say('Bonds are back to the automatic ones.');
+});
+$('mv-plane').addEventListener('click', () => {
+  if (!structure || selection.length < 3) { say('Select 3 or more atoms for a plane.'); return; }
+  planes.push({ atoms: selection.slice(), color: PLANE_COLORS[planes.length % PLANE_COLORS.length] });
+  rebuildPlanes();
+  requestRender();
+});
+$('mv-geom').addEventListener('click', showGeometry);
+$('mv-geom-csv').addEventListener('click', () => {
+  if (!lastGeometry) { say('Select an atom and press "Geometry around the selected atom" first.'); return; }
+  download(new Blob(['\uFEFF' + lastGeometry.rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n')], { type: 'text/csv' }), baseName() + '_' + lastGeometry.label + '_geometry.csv');
+});
+function showGeometry() {
+  const out = $('mv-geom-out');
+  if (!structure || !selection.length) { say('Select the central atom first.'); return; }
+  const i = selection[0];
+  const g = coordination(structure, i);
+  const atoms = structure.atoms, name = j => displayLabel(atoms[j]), c = displayLabel(atoms[i]);
+  const rows = [['type', 'atoms', 'value', 'unit']];
+  g.bonds.forEach(b => rows.push(['bond', c + '–' + name(b.j), b.dist.toFixed(4), 'angstrom']));
+  g.angles.forEach(a => rows.push(['angle', name(a.j) + '–' + c + '–' + name(a.k), a.angle.toFixed(2), 'degree']));
+  const shape = [];
+  if (g.tau4 !== undefined) {
+    shape.push(`τ<sub>4</sub> = ${g.tau4.toFixed(2)}`, `τ<sub>4</sub>′ = ${g.tau4p.toFixed(2)}`);
+    rows.push(['tau4', c, g.tau4.toFixed(3), ''], ["tau4'", c, g.tau4p.toFixed(3), '']);
+  }
+  if (g.tau5 !== undefined) { shape.push(`τ<sub>5</sub> = ${g.tau5.toFixed(2)}`); rows.push(['tau5', c, g.tau5.toFixed(3), '']); }
+  lastGeometry = { rows, label: atoms[i].label };
+  const head = document.createElement('p');
+  head.innerHTML = `<strong></strong>: ${g.cn}-coordinate${shape.length ? '; ' + shape.join(', ') : ''}` +
+    (g.tau4 !== undefined ? ' <span class="note">(τ<sub>4</sub>, τ<sub>4</sub>′: 0 square planar, 1 tetrahedral)</span>' : '') +
+    (g.tau5 !== undefined ? ' <span class="note">(τ<sub>5</sub>: 0 square pyramidal, 1 trigonal bipyramidal)</span>' : '');
+  head.querySelector('strong').textContent = c;
+  const table = document.createElement('table');
+  table.className = 'mv-table';
+  table.innerHTML = '<thead><tr><th>Bond</th><th>Length</th><th>Angle</th><th>Value</th></tr></thead><tbody></tbody>';
+  const tb = table.querySelector('tbody');
+  const n = Math.max(g.bonds.length, g.angles.length);
+  for (let k = 0; k < n; k++) {
+    const tr = document.createElement('tr');
+    const b = g.bonds[k], a = g.angles[k];
+    [b ? c + '–' + name(b.j) : '', b ? b.dist.toFixed(4) + ' Å' : '', a ? name(a.j) + '–' + c + '–' + name(a.k) : '', a ? a.angle.toFixed(2) + '°' : '']
+      .forEach(t => { const td = document.createElement('td'); td.textContent = t; tr.append(td); });
+    tb.append(tr);
+  }
+  out.replaceChildren(head, table);
+  if (!g.cn) say(`${c} has no bonds. Use "Add bond" or the bond tolerance to bond it.`);
+}
 $('mv-grow').addEventListener('change', reread);
 let tolTimer = 0;
 $('mv-tol').addEventListener('input', () => { clearTimeout(tolTimer); tolTimer = setTimeout(reread, 400); });
@@ -810,6 +1083,9 @@ $('mv-meas-csv').addEventListener('click', () => {
 
 toolRoot.addEventListener('tool-reset', () => {
   structure = null; structureFile = null; selection = []; kept = []; colors = {};
+  bondEdits = []; planes = []; lastGeometry = null;
+  $('mv-geom-out').replaceChildren();
+  $('mv-contact-info').textContent = '';
   cubes.slice().forEach(c => { c.visible = false; buildCubeSurface(c); });
   cubes.length = 0;
   $('mv-cubes').replaceChildren();
@@ -829,14 +1105,34 @@ function download(blob, name) {
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
+/** Image size from the shared figure settings: [W, H, dpi] in pixels (scaled down to what the graphics card allows). */
 function exportSize() {
+  const fs = figSettings();
   const w = view.clientWidth, h = view.clientHeight;
   const max = Math.min(renderer.capabilities.maxTextureSize || 8192, 8192);
-  let W = Math.round(parseFloat($('mv-width').value) || 2400);
-  W = Math.max(100, Math.min(W, max));
-  let H = Math.round(W * h / w);
-  if (H > max) { H = max; W = Math.round(H * w / h); }
-  return [W, H];
+  let W = Math.round(fs.widthIn * fs.dpi);
+  let H = Math.round(fs.heightIn ? fs.heightIn * fs.dpi : W * h / w);
+  const k = Math.min(1, max / W, max / H);
+  W = Math.max(100, Math.round(W * k)); H = Math.max(100, Math.round(H * k));
+  return [W, H, fs.dpi * k];
+}
+function updateSizeNote() {
+  const fs = figSettings();
+  const [W, H, dpi] = exportSize();
+  $('mv-size-note').textContent = `Images: ${W} × ${H} pixels at ${Math.round(dpi)} dpi (${(W / dpi).toFixed(2)} × ${(H / dpi).toFixed(2)} in), labels in ${fs.font}.`;
+}
+/** Widen the camera's view to the image's proportions (nothing is cropped); returns a function that restores it. */
+function fitCameraTo(aspect) {
+  const saved = [camera.left, camera.right, camera.top, camera.bottom];
+  const viewAspect = (camera.right - camera.left) / (camera.top - camera.bottom);
+  if (Math.abs(aspect - viewAspect) > 1e-3) {
+    const halfW = (camera.right - camera.left) / 2, halfH = (camera.top - camera.bottom) / 2;
+    const cx = (camera.right + camera.left) / 2, cy = (camera.top + camera.bottom) / 2;
+    const nw = aspect >= viewAspect ? halfH * aspect : halfW, nh = aspect >= viewAspect ? halfH : halfW / aspect;
+    camera.left = cx - nw; camera.right = cx + nw; camera.top = cy + nh; camera.bottom = cy - nh;
+    camera.updateProjectionMatrix();
+  }
+  return () => { [camera.left, camera.right, camera.top, camera.bottom] = saved; camera.updateProjectionMatrix(); };
 }
 /** Render the current view at W x H and return a 2D canvas with the pixels (selection highlights hidden). */
 function renderToCanvas(W, H, transparent) {
@@ -848,8 +1144,10 @@ function renderToCanvas(W, H, transparent) {
   renderer.setClearColor(0x000000, transparent ? 0 : 1);
   renderer.setPixelRatio(1);
   renderer.setSize(W, H, false);
+  const restore = fitCameraTo(W / H);
   updateOctants();
   renderer.render(scene, camera);
+  restore();
   const out = document.createElement('canvas');
   out.width = W; out.height = H;
   out.getContext('2d').drawImage(renderer.domElement, 0, 0);
@@ -900,27 +1198,28 @@ function encodeTiff(img, dpi) {
   return new Blob([buf], { type: 'image/tiff' });
 }
 function needStructure() { if (!structure) { say('Open a structure first.'); return false; } return true; }
+$('mv-png').closest('fieldset').addEventListener('pointerenter', updateSizeNote);
 $('mv-png').addEventListener('click', () => {
   if (!needStructure()) return;
-  const [W, H] = exportSize();
+  const [W, H, dpi] = exportSize();
   const canvas = renderToCanvas(W, H, $('mv-transparent').checked);
-  canvas.toBlob(async blob => download(await pngWithDpi(blob, parseFloat($('mv-dpi').value) || 600), baseName() + '.png'), 'image/png');
+  canvas.toBlob(async blob => download(await pngWithDpi(blob, dpi), baseName() + '.png'), 'image/png');
   say(`Saved ${W} × ${H} PNG.`);
 });
 $('mv-tiff').addEventListener('click', () => {
   if (!needStructure()) return;
-  const [W, H] = exportSize();
+  const [W, H, dpi] = exportSize();
   const canvas = renderToCanvas(W, H, $('mv-transparent').checked);
-  download(encodeTiff(canvas.getContext('2d').getImageData(0, 0, W, H), parseFloat($('mv-dpi').value) || 600), baseName() + '.tif');
+  download(encodeTiff(canvas.getContext('2d').getImageData(0, 0, W, H), dpi), baseName() + '.tif');
   say(`Saved ${W} × ${H} TIFF.`);
 });
 $('mv-glb').addEventListener('click', () => {
   if (!needStructure()) return;
   const exporter = new GLTFExporter();
   const model = new THREE.Group();
-  model.add(molGroup.clone(), surfGroup.clone());
+  model.add(molGroup.clone(), surfGroup.clone(), extraGroup.clone(), planeGroup.clone(), contactGroup.clone());
   const outlines = [];
-  model.traverse(o => { if (o.userData.outline) outlines.push(o); });
+  model.traverse(o => { if (o.userData.outline || o.isSprite) outlines.push(o); }); // screen-only outlines; labels are not 3D
   outlines.forEach(o => o.parent.remove(o));
   model.updateMatrixWorld(true);
   exporter.parse(model, result => {
@@ -937,8 +1236,16 @@ $('mv-svg').addEventListener('click', () => {
 });
 function buildSvg() {
   const o = opt();
-  const W = view.clientWidth, H = view.clientHeight;
+  const fsx = figSettings();
+  const W = view.clientWidth;
+  const aspect = fsx.heightIn ? fsx.widthIn / fsx.heightIn : view.clientWidth / view.clientHeight;
+  const H = W / aspect;
+  const restoreCamera = fitCameraTo(aspect);
   camera.updateMatrixWorld();
+  try { return svgDrawing(o, fsx, W, H); } finally { restoreCamera(); }
+}
+function svgDrawing(o, fsx, W, H) {
+  const family = fontStack().replace(/"/g, "'");
   const v3 = new THREE.Vector3();
   const proj = p => { v3.set(p[0], p[1], p[2]).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H, v3.z]; };
   const o0 = proj([0, 0, 0]), ex = proj([1, 0, 0]), ey = proj([0, 1, 0]), ez = proj([0, 0, 1]);
@@ -1016,6 +1323,23 @@ function buildSvg() {
     const near = proj([a.pos[0] + toCam.x * shape.r, a.pos[1] + toCam.y * shape.r, a.pos[2] + toCam.z * shape.r]);
     items.push({ z: near[2], s });
   });
+  // a segment between two atoms, starting and ending at their projected outlines so that it never covers them
+  const reach = (e, ux, uy) => { // distance from the centre to the projected outline along (ux, uy)
+    if (!e) return 0;
+    const det = e.a11 * e.a22 - e.a12 * e.a12;
+    if (!(det > 1e-12)) return 0;
+    const v = (e.a22 * ux * ux - 2 * e.a12 * ux * uy + e.a11 * uy * uy) / det;
+    return v > 0 ? 1 / Math.sqrt(v) : 0;
+  };
+  const segment = (i, j) => {
+    const p0 = proj(atoms[i].pos), q0 = proj(atoms[j].pos);
+    const dx = q0[0] - p0[0], dy = q0[1] - p0[1], L = Math.hypot(dx, dy);
+    if (L < 1e-6) return { p: p0, q: q0, m: p0 };
+    const ux = dx / L, uy = dy / L;
+    const ta = Math.min(0.45, reach(outlines.get(i), ux, uy) * 0.97 / L), tb = Math.min(0.45, reach(outlines.get(j), ux, uy) * 0.97 / L);
+    return { p: [p0[0] + dx * ta, p0[1] + dy * ta, p0[2]], q: [q0[0] - dx * tb, q0[1] - dy * tb, q0[2]], m: [(p0[0] + q0[0]) / 2, (p0[1] + q0[1]) / 2] };
+  };
+  const line = (x1, y1, x2, y2, color, w, dash) => `<line x1="${f2(x1)}" y1="${f2(y1)}" x2="${f2(x2)}" y2="${f2(y2)}" stroke="${color}" stroke-width="${f2(w)}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
   if (o.style !== 'space') {
     const single = o.bondMode === 'single' || (o.bondMode === 'auto' && isOrtep(o.style));
     const bondColor = o.bondMode === 'auto' && classic ? '#111111' : o.bondColor;
@@ -1023,30 +1347,46 @@ function buildSvg() {
     for (const [i, j] of structure.bonds) {
       const a = atoms[i], b = atoms[j];
       if (!a._shape || !b._shape || !visible(a) || !visible(b)) continue;
-      const p0 = proj(a.pos), q0 = proj(b.pos);
-      // start and end the bond at the atoms' outlines so that it never covers them
-      const dx = q0[0] - p0[0], dy = q0[1] - p0[1], L = Math.hypot(dx, dy);
-      const reach = (e, ux, uy) => { // distance from the centre to the projected outline along (ux, uy)
-        const det = e.a11 * e.a22 - e.a12 * e.a12;
-        if (!(det > 1e-12)) return 0;
-        const v = (e.a22 * ux * ux - 2 * e.a12 * ux * uy + e.a11 * uy * uy) / det;
-        return v > 0 ? 1 / Math.sqrt(v) : 0;
-      };
-      let p = p0, q = q0;
-      if (L > 1e-6) {
-        const ux = dx / L, uy = dy / L;
-        const ta = Math.min(0.45, reach(outlines.get(i), ux, uy) * 0.97 / L), tb = Math.min(0.45, reach(outlines.get(j), ux, uy) * 0.97 / L);
-        p = [p0[0] + dx * ta, p0[1] + dy * ta, p0[2]];
-        q = [q0[0] - dx * tb, q0[1] - dy * tb, q0[2]];
+      const { p, q, m } = segment(i, j);
+      let s;
+      if (isDashed(i, j)) { // dashed bond: no outline
+        const dash = `${f2(0.13 * pxPerA)} ${f2(0.1 * pxPerA)}`;
+        s = single ? line(p[0], p[1], q[0], q[1], bondColor, wpx * 0.8, dash)
+          : line(p[0], p[1], m[0], m[1], atomColor(a), wpx * 0.8, dash) + line(m[0], m[1], q[0], q[1], atomColor(b), wpx * 0.8, dash);
+      } else {
+        s = line(p[0], p[1], q[0], q[1], '#000000', wpx + 1.2);
+        if (single) s += line(p[0], p[1], q[0], q[1], bondColor, wpx);
+        else s += line(p[0], p[1], m[0], m[1], atomColor(a), wpx) + line(m[0], m[1], q[0], q[1], atomColor(b), wpx);
       }
-      const m = [(p0[0] + q0[0]) / 2, (p0[1] + q0[1]) / 2];
-      const line = (x1, y1, x2, y2, color, w) => `<line x1="${f2(x1)}" y1="${f2(y1)}" x2="${f2(x2)}" y2="${f2(y2)}" stroke="${color}" stroke-width="${f2(w)}"/>`;
-      let s = line(p[0], p[1], q[0], q[1], '#000000', wpx + 1.2);
-      if (single) s += line(p[0], p[1], q[0], q[1], bondColor, wpx);
-      else s += line(p[0], p[1], m[0], m[1], atomColor(a), wpx) + line(m[0], m[1], q[0], q[1], atomColor(b), wpx);
       items.push({ z: (p[2] + q[2]) / 2 + 1e-6, s });
     }
   }
+  // hydrogen bonds, close contacts, unit cell and planes
+  const dashed = (i, j, color, rA) => {
+    const { p, q } = segment(i, j);
+    items.push({ z: (p[2] + q[2]) / 2, s: line(p[0], p[1], q[0], q[1], color, Math.max(0.8, 2 * rA * pxPerA), `${f2(0.17 * pxPerA)} ${f2(0.12 * pxPerA)}`) });
+  };
+  overlay.hb.forEach(h => { if (outlines.has(h.h) && outlines.has(h.a)) dashed(h.h, h.a, '#2b7bba', Math.max(0.02, o.bondR * 0.45)); });
+  overlay.contacts.forEach(c => { if (outlines.has(c.i) && outlines.has(c.j)) dashed(c.i, c.j, '#d62728', Math.max(0.018, o.bondR * 0.4)); });
+  overlay.cell.forEach(e => {
+    if (e.text) return;
+    const p = proj(e.p), q = proj(e.q);
+    items.push({ z: (p[2] + q[2]) / 2, s: line(p[0], p[1], q[0], q[1], e.color, Math.max(0.6, 2 * e.r * pxPerA)) });
+  });
+  overlay.planes.forEach(pl => {
+    const n = new THREE.Vector3(...pl.normal).normalize();
+    const u = new THREE.Vector3(1, 0, 0);
+    if (Math.abs(n.dot(u)) > 0.9) u.set(0, 1, 0);
+    u.addScaledVector(n, -u.dot(n)).normalize();
+    const v = n.clone().cross(u);
+    const pts = [];
+    for (let k = 0; k < 64; k++) {
+      const t = k / 64 * 2 * Math.PI;
+      pts.push(proj([0, 1, 2].map(c => pl.centroid[c] + pl.radius * (Math.cos(t) * u.getComponent(c) + Math.sin(t) * v.getComponent(c)))));
+    }
+    const c = proj(pl.centroid);
+    items.push({ z: c[2], s: `<polygon points="${pts.map(q => f2(q[0]) + ',' + f2(q[1])).join(' ')}" fill="${pl.color}" fill-opacity="0.35" stroke="${pl.color}" stroke-width="0.8"/>` });
+  });
   let triangles = 0;
   surfGroup.children.forEach(mesh => {
     const pos = mesh.geometry.getAttribute('position'), nrm = mesh.geometry.getAttribute('normal');
@@ -1070,24 +1410,35 @@ function buildSvg() {
   atoms.forEach(a => {
     if (!a._shape || !visible(a) || !wantsLabel(a, o)) return;
     const c = proj(a.pos);
-    top.push(`<text x="${f2(c[0] + (a._shape.r + 0.06) * pxPerA)}" y="${f2(c[1])}" dominant-baseline="central" font-family="Helvetica, Arial, sans-serif" font-weight="bold" font-size="${f2(fs)}" fill="${o.labelColor}" stroke="${o.bg}" stroke-width="${f2(fs * 0.16)}" stroke-linejoin="round" paint-order="stroke">${esc(displayLabel(a))}</text>`);
+    top.push(`<text x="${f2(c[0] + (a._shape.r + 0.06) * pxPerA)}" y="${f2(c[1])}" dominant-baseline="central" font-family="${family}" font-weight="bold" font-size="${f2(fs)}" fill="${o.labelColor}" stroke="${o.bg}" stroke-width="${f2(fs * 0.16)}" stroke-linejoin="round" paint-order="stroke">${esc(displayLabel(a))}</text>`);
   });
   if (o.showMeasures) kept.forEach(m => {
     if (!m.atoms.every(i => visible(atoms[i]))) return;
     const pts = m.atoms.map(i => proj(atoms[i].pos));
     top.push(`<polyline points="${pts.map(p => f2(p[0]) + ',' + f2(p[1])).join(' ')}" fill="none" stroke="#c4520a" stroke-width="1.2" stroke-dasharray="4 3"/>`);
     const at = m.type === 'Angle' ? pts[1] : m.type === 'Torsion' ? [(pts[1][0] + pts[2][0]) / 2, (pts[1][1] + pts[2][1]) / 2] : [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
-    top.push(`<text x="${f2(at[0])}" y="${f2(at[1] - 0.15 * pxPerA)}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="${f2(fs * 0.9)}" fill="#c4520a">${esc(fmt(m))}</text>`);
+    top.push(`<text x="${f2(at[0])}" y="${f2(at[1] - 0.15 * pxPerA)}" text-anchor="middle" font-family="${family}" font-size="${f2(fs * 0.9)}" fill="#c4520a">${esc(fmt(m))}</text>`);
   });
-  const bg = $('mv-transparent').checked ? '' : `<rect width="100%" height="100%" fill="${o.bg}"/>`;
+  overlay.contacts.forEach(cn => {
+    if (!outlines.has(cn.i) || !outlines.has(cn.j)) return;
+    const a = proj(atoms[cn.i].pos), b = proj(atoms[cn.j].pos);
+    top.push(`<text x="${f2((a[0] + b[0]) / 2)}" y="${f2((a[1] + b[1]) / 2 - 0.1 * pxPerA)}" text-anchor="middle" font-family="${family}" font-size="${f2(fs * 0.75)}" fill="#d62728">${cn.dist.toFixed(2)}</text>`);
+  });
+  overlay.cell.forEach(e => {
+    if (!e.text) return;
+    const c = proj(e.at);
+    top.push(`<text x="${f2(c[0])}" y="${f2(c[1])}" text-anchor="middle" dominant-baseline="central" font-family="${family}" font-weight="bold" font-size="${f2(fs * 1.1)}" fill="${e.color}">${e.text}</text>`);
+  });
+  const bg = $('mv-transparent').checked ? '' : `<rect width="${f2(W)}" height="${f2(H)}" fill="${o.bg}"/>`;
   if (triangles > 60000) say(`Saved SVG with ${triangles.toLocaleString()} surface triangles; the file is large. A lower-resolution cube or PNG/TIFF may suit better.`);
   else say('Saved SVG.');
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n<defs>${[...defs.values()].map(d => d.s).join('')}</defs>\n${bg}\n${items.map(i => i.s).join('\n')}\n${top.join('\n')}\n</svg>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${fsx.widthIn.toFixed(3)}in" height="${(fsx.widthIn * H / W).toFixed(3)}in" viewBox="0 0 ${f2(W)} ${f2(H)}">\n<defs>${[...defs.values()].map(d => d.s).join('')}</defs>\n${bg}\n${items.map(i => i.s).join('\n')}\n${top.join('\n')}\n</svg>\n`;
 }
 function mix(a, b, t) { const c = new THREE.Color(a).lerp(new THREE.Color(b), t); return '#' + c.getHexString(); }
 
 // for debugging in the browser console
-window.__molview = { get structure() { return structure; }, cubes, camera, scene, rebuild, fitView, buildSvg };
+window.__molview = { get structure() { return structure; }, cubes, camera, scene, rebuild, fitView, buildSvg, get selection() { return selection; }, set selection(v) { selection = v; rebuildSelection(); } };
 
 resize();
 rebuild();
+updateSizeNote();

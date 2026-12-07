@@ -58,5 +58,7 @@
     <button type="button" id="cv-svg">Save SVG</button>
   </p>
 </div>
-<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
-<script src="{{ '/public/js/cvplotter.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
+<!-- loaded when the section is opened (public/js/toolloader.js) -->
+<script type="text/x-lazy" data-proofer-ignore data-src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script type="text/x-lazy" data-proofer-ignore data-src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script type="text/x-lazy" data-proofer-ignore data-src="{{ '/public/js/cvplotter.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>

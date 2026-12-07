@@ -582,42 +582,11 @@
   sdToggle.addEventListener("change", () => { updatePanels(); draw(); });
   updatePanels();
 
-  // Saved figures are 6 x 4 inches at 600 dpi (3600 x 2400 px). Plotly does not write the dpi into a PNG, so it is added here.
-  const DPI = 600, WIDTH_IN = 6, HEIGHT_IN = 4, BASE_PX = 900;
-  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
-  function crc32(bytes) { let c = 0xffffffff; for (const b of bytes) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
-
-  function addDpi(png, dpi) {
-    const perMetre = Math.round(dpi / 0.0254);
-    const chunk = new Uint8Array(21);
-    const view = new DataView(chunk.buffer);
-    view.setUint32(0, 9);
-    chunk.set([0x70, 0x48, 0x59, 0x73], 4); // "pHYs"
-    view.setUint32(8, perMetre); view.setUint32(12, perMetre); chunk[16] = 1; // pixels per metre
-    view.setUint32(17, crc32(chunk.subarray(4, 17)));
-    const out = new Uint8Array(png.length + chunk.length);
-    out.set(png.subarray(0, 33)); // signature + IHDR
-    out.set(chunk, 33);
-    out.set(png.subarray(33), 33 + chunk.length);
-    return out;
-  }
-
+  // Saved figures use the shared size, resolution and font settings (figexport.js).
   async function saveFigure(target, format, filename) {
     if (!target.data || !target.data.length) { status.textContent = "Nothing to save yet."; return; }
-    const options = { format, width: BASE_PX, height: Math.round(BASE_PX * HEIGHT_IN / WIDTH_IN), scale: DPI * WIDTH_IN / BASE_PX };
-    if (format === "svg") { Plotly.downloadImage(target, Object.assign({ filename }, options)); return; }
-    try {
-      const url = await Plotly.toImage(target, options);
-      const raw = atob(url.split(",")[1]);
-      const bytes = Uint8Array.from(raw, ch => ch.charCodeAt(0));
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob([addDpi(bytes, DPI)], { type: "image/png" }));
-      link.download = filename + ".png";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 5000);
-    } catch (error) {
-      status.textContent = "Could not save the image: " + error.message;
-    }
+    try { await window.FigureExport.savePlot(target, format, filename, 4 / 6); }
+    catch (error) { status.textContent = "Could not save the image: " + error.message; }
   }
   const save = format => saveFigure(plot, format, "voltammogram");
   const saveRate = format => saveFigure(srPlot, format, "scan-rate-dependence");

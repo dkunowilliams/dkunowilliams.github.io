@@ -52,6 +52,7 @@
         var name = names[i] || decodeURIComponent(urls[i].split('/').pop());
         transfer.items.add(new File([await response.blob()], name, { type: 'text/plain' }));
       }
+      if (window.ToolLoader) await window.ToolLoader.ready(input); // the tool's scripts load when its section opens
       input.files = transfer.files;
       input.dataset.loadingSample = 'true'; // lets usage.js tell examples from the visitor's own files
       try { input.dispatchEvent(new Event('change', { bubbles: true })); }
