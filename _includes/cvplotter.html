@@ -2,6 +2,8 @@
   <p>Choose one or more cyclic voltammetry text files from <strong>CH Instruments</strong> or <strong>EC-Lab</strong>. The format is detected automatically, and files from both can be plotted together. Files stay on your computer.</p>
   <p><input type="file" id="cv-files" accept=".txt,.csv,.mpt,.dat" multiple aria-label="CV data files">
      <button type="button" class="tool-reset" data-reset-tool="cv" data-tool-name="cyclic voltammetry">Reset tool</button></p>
+  <p class="sample-row">No data at hand? <button type="button" class="sample-btn" data-sample-input="cv-files" data-sample-files="{{ '/public/samples/example-cv.txt' | relative_url }}" data-sample-names="Example CV.txt">Try example data</button>
+     <span class="sample-note">(CH Instruments voltammogram; <a class="sample-link" href="{{ '/public/samples/example-cv.txt' | relative_url }}" download>download the example file</a>)</span></p>
 
   <fieldset id="cv-options" style="border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
     <legend>Plot options</legend>
@@ -57,4 +59,4 @@
   </p>
 </div>
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
-<script src="{{ '/public/js/cvplotter.js' | relative_url }}"></script>
+<script src="{{ '/public/js/cvplotter.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>

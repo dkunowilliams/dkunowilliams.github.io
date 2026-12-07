@@ -2,6 +2,8 @@
   <p>Choose one or more infrared spectra: Bruker OPUS files (<code>.0</code>, <code>.1</code>, …) or text files (<code>.txt</code>, <code>.dpt</code>, <code>.csv</code>) with wavenumber in the first column and intensity in the next. Files stay on your computer.</p>
   <p><input type="file" id="ir-files" multiple aria-label="IR spectrum files">
      <button type="button" class="tool-reset" data-reset-tool="ir" data-tool-name="IR spectra">Reset tool</button></p>
+  <p class="sample-row">No data at hand? <button type="button" class="sample-btn" data-sample-input="ir-files" data-sample-files="{{ '/public/samples/example-ir.dpt' | relative_url }}" data-sample-names="Example IR.dpt">Try example data</button>
+     <span class="sample-note">(Bruker .dpt spectrum; <a class="sample-link" href="{{ '/public/samples/example-ir.dpt' | relative_url }}" download>download the example file</a>)</span></p>
 
   <fieldset style="border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
     <legend>Plot options</legend>
@@ -27,4 +29,4 @@
     <button type="button" id="ir-csv">Save data (CSV)</button>
   </p>
 </div>
-<script src="{{ '/public/js/irspec.js' | relative_url }}"></script>
+<script src="{{ '/public/js/irspec.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>

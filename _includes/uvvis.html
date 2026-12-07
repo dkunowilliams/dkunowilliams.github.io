@@ -2,6 +2,8 @@
   <p>Choose one or more UV-Vis files (CSV). Cary files with several spectra, each as a wavelength and absorbance column pair, are read automatically; so are simple wavelength + absorbance files. Files stay on your computer.</p>
   <p><input type="file" id="uv-files" accept=".csv,.txt,.dat,.tsv" multiple aria-label="UV-Vis data files">
      <button type="button" class="tool-reset" data-reset-tool="uv" data-tool-name="UV-Vis">Reset tool</button></p>
+  <p class="sample-row">No data at hand? <button type="button" class="sample-btn" data-sample-input="uv-files" data-sample-files="{{ '/public/samples/example-uvvis-spectrum.csv' | relative_url }}" data-sample-names="Example spectrum.csv" data-sample-mode="uv-mode-single">Example spectrum</button> <button type="button" class="sample-btn" data-sample-input="uv-files" data-sample-files="{{ '/public/samples/example-uvvis-kinetics.csv' | relative_url }}" data-sample-names="Example kinetics.csv" data-sample-mode="uv-mode-kin" data-sample-select="uv-kin-file">Example kinetics run</button>
+     <span class="sample-note">(Cary files; download the <a class="sample-link" href="{{ '/public/samples/example-uvvis-spectrum.csv' | relative_url }}" download>spectrum</a> or <a class="sample-link" href="{{ '/public/samples/example-uvvis-kinetics.csv' | relative_url }}" download>kinetics</a> example)</span></p>
 
   <p><strong>Mode:</strong>
     <label><input type="radio" name="uv-mode" id="uv-mode-single" checked> Single spectra</label>
@@ -67,4 +69,4 @@
     </p>
   </div>
 </div>
-<script src="{{ '/public/js/uvvis.js' | relative_url }}"></script>
+<script src="{{ '/public/js/uvvis.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>

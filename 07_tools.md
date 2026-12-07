@@ -37,7 +37,8 @@ description: Tools of Derek Kuno-Williams.
 
 </div>
 
-<script src="{{ '/public/js/toolreset.js' | relative_url }}"></script>
+<script src="{{ '/public/js/toolreset.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
+<script src="{{ '/public/js/samples.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
 <script>
   // wide layout for this page (see cv.css)
   var wrapEl = document.querySelector(".wrap");

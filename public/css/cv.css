@@ -628,3 +628,21 @@ figcaption {
 .confirm-cancel { background: #fff; color: var(--accent); }
 .confirm-yes { background: var(--accent); color: #fff; }
 .confirm-actions button:focus-visible { outline: 2px solid var(--text, #222); outline-offset: 2px; }
+
+/* "Try example data" buttons on the Tools page (public/js/samples.js) */
+
+.sample-row, .page p.sample-row { font-size: .9rem; text-align: left; hyphens: none; -webkit-hyphens: none; }
+.sample-btn {
+  margin: 0 .35rem .25rem 0;
+  padding: .3rem .8rem;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  font-family: "PT Sans", Helvetica, Arial, sans-serif;
+  font-size: .85rem;
+  cursor: pointer;
+}
+.sample-btn:hover { filter: brightness(1.1); }
+.sample-btn:disabled { opacity: .6; cursor: progress; }
+.sample-note { color: #777; font-size: .85rem; }

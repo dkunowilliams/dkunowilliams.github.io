@@ -498,9 +498,10 @@
     const spectraNames = [...new Set(spectra.map(s => s.file))];
     const allNames = [...new Set(spectra.map(s => s.file).concat(timeTraces.map(t => t.file)))];
     const fill = (select, names, row) => {
+      const previous = select.value; // rebuilding the options would otherwise reset the choice to the first file
       select.replaceChildren();
       names.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; select.append(o); });
-      if (names.length && !names.includes(select.value)) select.value = names[0];
+      select.value = names.includes(previous) ? previous : (names[0] || "");
       row.style.display = names.length > 1 ? "" : "none";
     };
     fill(kinFile, allNames, kinFileRow);

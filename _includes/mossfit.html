@@ -3,6 +3,8 @@
   <p class="note">File format: two columns, velocity (mm/s) and intensity (% transmission change: 0 off resonance, absorption dips negative), after any header. Everything before the two columns is ignored. The spectrum must already be folded.</p>
   <p><input type="file" id="mf-file" aria-label="Mössbauer spectrum file">
      <button type="button" class="tool-reset" data-reset-tool="mf" data-tool-name="Mössbauer">Reset tool</button></p>
+  <p class="sample-row">No data at hand? <button type="button" class="sample-btn" data-sample-input="mf-file" data-sample-files="{{ '/public/samples/example-mossbauer.b' | relative_url }}" data-sample-names="Example Mössbauer.b">Try example data</button>
+     <span class="sample-note">(folded ⁵⁷Fe spectrum; <a class="sample-link" href="{{ '/public/samples/example-mossbauer.b' | relative_url }}" download>download the example file</a>)</span></p>
 
   <fieldset style="border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
     <legend>Data</legend>
@@ -95,4 +97,4 @@
   <pre id="mf-report" style="display:none; overflow-x:auto; font-size:.8rem"></pre>
   <pre id="mf-compare-out" style="display:none; overflow-x:auto; font-size:.75rem"></pre>
 </div>
-<script src="{{ '/public/js/mossfit.js' | relative_url }}"></script>
+<script src="{{ '/public/js/mossfit.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
