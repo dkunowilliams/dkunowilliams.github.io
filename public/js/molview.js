@@ -52,6 +52,7 @@ const opt = () => ({
   cell: $('mv-cell').checked,
   hbonds: $('mv-hbonds').checked,
 });
+const shine = () => { const v = parseFloat($('mv-shine').value); return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.6; };
 const isOrtep = s => s === 'ortep' || s === 'classic' || s === 'shiny';
 // ORTEP styles drawn with one bond color under 'Automatic'; the shiny style colors each half bond by its atom
 const oneBondColor = s => s === 'ortep' || s === 'classic';
@@ -184,7 +185,10 @@ function material(kind, color, extra) {
   if (matCache.has(key)) return matCache.get(key);
   let m;
   if (kind === 'phong') m = new THREE.MeshPhongMaterial({ color, shininess: 70, specular: 0x555555 });
-  else if (kind === 'shiny') m = new THREE.MeshPhongMaterial({ color, shininess: 90, specular: 0x8a8a8a });
+  else if (kind === 'shiny') { // the Shininess slider: 0 matte to 1 glossy
+    const k = shine();
+    m = new THREE.MeshPhongMaterial({ color, shininess: 8 + 92 * k, specular: new THREE.Color(1.1 * k, 1.1 * k, 1.1 * k) });
+  }
   else if (kind === 'lambert') m = new THREE.MeshLambertMaterial({ color });
   else if (kind === 'basic') m = new THREE.MeshBasicMaterial(Object.assign({ color }, extra || {}));
   matCache.set(key, m);
@@ -957,7 +961,7 @@ function renderCubeItem(entry) {
 }
 
 // ---------- controls
-['mv-style', 'mv-prob', 'mv-atom-scale', 'mv-bond-r', 'mv-h-r', 'mv-bond-mode', 'mv-bond-color', 'mv-labels', 'mv-label-size', 'mv-label-color', 'mv-label-sym', 'mv-bg', 'mv-show-meas']
+['mv-style', 'mv-prob', 'mv-atom-scale', 'mv-bond-r', 'mv-h-r', 'mv-bond-mode', 'mv-bond-color', 'mv-labels', 'mv-label-size', 'mv-label-color', 'mv-label-sym', 'mv-bg', 'mv-show-meas', 'mv-shine']
   .forEach(id => $(id).addEventListener('input', rebuild));
 $('mv-show-h').addEventListener('change', () => { rebuild(); });
 $('mv-cell').addEventListener('change', () => { rebuild(); fitView(); });
@@ -1280,7 +1284,7 @@ function svgDrawing(o, fsx, W, H) {
   const grad = color => {
     if (!defs.has(color)) {
       const id = 'g' + defs.size;
-      defs.set(color, { id, s: `<radialGradient id="${id}" cx="0.36" cy="0.33" r="0.72"><stop offset="0" stop-color="${mix(color, '#ffffff', 0.75)}"/><stop offset="0.35" stop-color="${color}"/><stop offset="1" stop-color="${darker(color, 0.45)}"/></radialGradient>` });
+      defs.set(color, { id, s: `<radialGradient id="${id}" cx="0.36" cy="0.33" r="0.72"><stop offset="0" stop-color="${mix(color, '#ffffff', o.style === 'shiny' ? 0.2 + 0.75 * shine() : 0.75)}"/><stop offset="0.35" stop-color="${color}"/><stop offset="1" stop-color="${darker(color, 0.45)}"/></radialGradient>` });
     }
     return defs.get(color).id;
   };
