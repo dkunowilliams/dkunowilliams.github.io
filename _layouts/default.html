@@ -15,7 +15,7 @@
       <div class="masthead">
         <div class="container">
           <h3 class="masthead-title">
-            <a href="{{ '/' | absolute_url }}" title="Home">{{ site.title }}</a>
+            <a href="{{ '/' | relative_url }}" title="Home">{{ site.title }}</a>
             <small>{{ site.tagline }}</small>
           </h3>
         </div>
@@ -28,7 +28,7 @@
 
     <label for="sidebar-checkbox" class="sidebar-toggle"></label>
 
-    <script src='{{ "/public/js/script.js" | absolute_url }}'></script>
-    <script src='{{ "/public/js/cv.js" | absolute_url }}'></script>
+    <script src='{{ "/public/js/script.js" | relative_url }}'></script>
+    <script src='{{ "/public/js/cv.js" | relative_url }}'></script>
   </body>
 </html>

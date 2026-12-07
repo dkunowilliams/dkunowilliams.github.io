@@ -2,7 +2,7 @@
 title: Derek Kuno-Williams
 tagline: "Graduate Researcher &ndash; Caltech"
 description: "Personal website of Derek Kuno-Williams."
-url: https://dkunowilliams.github.io
+url: "https://dkunowilliams.github.io"  # production URL; `jekyll serve` swaps in localhost automatically
 baseurl: ""
 permalink: pretty
 

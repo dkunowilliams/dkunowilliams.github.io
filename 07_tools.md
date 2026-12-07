@@ -1,7 +1,7 @@
 ---
 layout: page
 title: Tools
-description: Tools of Your Name.
+description: Tools of Derek Kuno-Williams.
 ---
 
 <p class="lede">Software and utilities I have built.</p>

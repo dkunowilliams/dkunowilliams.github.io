@@ -1,7 +1,7 @@
 ---
 layout: page
 title: Presentations & Awards
-description: Presentations & Awards of Your Name.
+description: Presentations & Awards of Derek Kuno-Williams.
 ---
 
 ## Selected presentation

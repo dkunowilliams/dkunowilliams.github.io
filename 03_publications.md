@@ -1,7 +1,7 @@
 ---
 layout: page
 title: Publications
-description: Peer-reviewed publications of G. Logan Bartholomew, each with its table-of-contents graphic and a short plain-language summary.
+description: Peer-reviewed publications of Derek Kuno-Williams, each with its table-of-contents graphic and a short plain-language summary.
 ---
 
 <p class="lede">Peer-reviewed work, most recent first. Each tile shows the title and
@@ -22,7 +22,7 @@ box below to filter by title, journal, year, author, or keyword.</p>
     <span class="pub-year">2026 &middot; Journal of the American Chemical Society</span>
     <h3>A Synthetic Iron Model of Carbon–Sulfur Bond Activation by the Nitrogenase-Family Enzyme Methylthio-Alkane Reductase</h3>
     <img class="pub-toc" loading="lazy" width="1000" height="613"
-         src="{{ '/pngs/TOC/carbon_sulfur_TOC.png' | absolute_url }}"
+         src="{{ '/pngs/TOC/carbon_sulfur_TOC.png' | relative_url }}"
          alt="Table-of-contents graphic.">
     <span class="pub-more">Details</span>
   </summary>
@@ -45,7 +45,7 @@ box below to filter by title, journal, year, author, or keyword.</p>
     <span class="pub-year">2025 &middot; Dalton Transactions</span>
     <h3>Organometallic Nickel NCN Pincer Complex Promotes L-Lactate Racemization in Water</h3>
     <img class="pub-toc" loading="lazy" width="1000" height="613"
-         src="{{ '/pngs/TOC/lactate_racemase_TOC.png' | absolute_url }}"
+         src="{{ '/pngs/TOC/lactate_racemase_TOC.png' | relative_url }}"
          alt="Table-of-contents graphic.">
     <span class="pub-more">Details</span>
   </summary>
@@ -74,7 +74,7 @@ box below to filter by title, journal, year, author, or keyword.</p>
       Tufts University, <strong>2024</strong>. Advisor: Prof. Yu Zhang.
     </p>
     <p class="pub-actions">
-      <a href="{{ 'http://hdl.handle.net/10427/V692TN287' | absolute_url }}" class="pdf-link">Thesis</a>
+      <a href="http://hdl.handle.net/10427/V692TN287" class="pdf-link">Thesis</a>
     </p>
   </li>
 </ul>

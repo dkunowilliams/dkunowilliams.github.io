@@ -1,158 +1,26 @@
-<!DOCTYPE html>
-<html lang="en-us">
+---
+layout: default
+title: Home
+---
 
-  <head>
-  <meta http-equiv="content-type" content="text/html; charset=utf-8">
-
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-  <title>
-    
-      Derek Kuno-Williams &middot; Graduate Researcher &ndash; Caltech
-    
-  </title>
-
-  <meta name="description" content="Personal website of Derek Kuno-Williams.">
-  <meta name="author" content="Derek Kuno-Williams">
-
-  
-  <link rel="canonical" href="https://dkunowilliams.github.io/">
-  
-
-  <!-- Open Graph / link previews -->
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Derek Kuno-Williams">
-  <meta property="og:title" content="Derek Kuno-Williams">
-  <meta property="og:description" content="Personal website of Derek Kuno-Williams.">
-  <meta property="og:url" content="https://dkunowilliams.github.io/">
-  <meta name="twitter:card" content="summary">
-
-  <link rel="stylesheet" href="https://dkunowilliams.github.io/public/css/poole.css">
-  <link rel="stylesheet" href="https://dkunowilliams.github.io/public/css/syntax.css">
-  <link rel="stylesheet" href="https://dkunowilliams.github.io/public/css/lanyon.css">
-  <link rel="stylesheet" href="https://dkunowilliams.github.io/public/css/cv.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=PT+Serif:400,400italic,700%7CPT+Sans:400,700&display=swap">
-
-
-  
-</head>
-
-
-  <body>
-
-    <a class="sr-only" href="#main">Skip to content</a>
-
-    <!-- Target for toggling the sidebar `.sidebar-checkbox` is for regular
-     styles, `#sidebar-checkbox` for behavior. -->
-<input type="checkbox" class="sidebar-checkbox" id="sidebar-checkbox">
-
-<!-- Toggleable sidebar -->
-<div class="sidebar" id="sidebar">
-  <div class="sidebar-item">
-    <p>Personal website of Derek Kuno-Williams.</p>
-  </div>
-
-  <nav class="sidebar-nav">
-    <a class="sidebar-nav-item active" href="https://dkunowilliams.github.io/">Home</a>
-
-    
-
-    
-    
-      
-        
-      
-    
-      
-        
-          
-        
-      
-    
-      
-        
-          <a class="sidebar-nav-item" href="https://dkunowilliams.github.io/02_experience/">Experience</a>
-        
-      
-    
-      
-        
-          <a class="sidebar-nav-item" href="https://dkunowilliams.github.io/03_publications/">Publications</a>
-        
-      
-    
-      
-        
-          <a class="sidebar-nav-item" href="https://dkunowilliams.github.io/04_presentations/">Presentations & Awards</a>
-        
-      
-    
-      
-        
-          <a class="sidebar-nav-item" href="https://dkunowilliams.github.io/06_resources/">Resources</a>
-        
-      
-    
-      
-        
-          <a class="sidebar-nav-item" href="https://dkunowilliams.github.io/07_tools/">Tools</a>
-        
-      
-    
-      
-        
-          <a class="sidebar-nav-item" href="https://dkunowilliams.github.io/08_contact/">Contact</a>
-        
-      
-    
-      
-        
-      
-    
-
-    <a class="sidebar-nav-item" href="https://dkunowilliams.github.io/pdfs/CV.pdf">Download CV (PDF)</a>
-  </nav>
-
-  <div class="sidebar-item">
-    <p>
-      &copy; 2026 Derek Kuno-Williams
-    </p>
-  </div>
-</div>
-
-
-    <!-- Wrap is the content to shift when toggling the sidebar. We wrap the
-         content to avoid any CSS collisions with our real content. -->
-    <div class="wrap">
-      <div class="masthead">
-        <div class="container">
-          <h3 class="masthead-title">
-            <a href="https://dkunowilliams.github.io/" title="Home">Derek Kuno-Williams</a>
-            <small>Graduate Researcher &ndash; Caltech</small>
-          </h3>
-        </div>
-      </div>
-
-      <div class="container content" id="main">
-        <div class="hero">
+<div class="hero">
   <h1 class="hero-name">Derek Kuno-Williams</h1>
   <p class="hero-role">PhD Candidate &middot; California Institute of Technology &middot; Pasadena, Ca</p>
   <p class="hero-links">
-    <a class="btn" href="https://dkunowilliams.github.io/pdfs/CV.pdf">Download CV (PDF)</a>
+    <a class="btn" href="{{ '/pdfs/CV.pdf' | relative_url }}">Download CV (PDF)</a>
     <a class="btn btn-quiet" href="mailto:dkunowil@caltech.edu">Email</a>
     <a class="btn btn-quiet" href="https://www.linkedin.com/in/your-profile/">LinkedIn</a>
   </p>
 </div>
 
 <p class="lede">
-  I am a synthetic chemist working to develop new organometallic complexes that give acess to otherwise difficult chemical space &mdash; carbon&ndash;sulfur bond homolysis, reductive proton coupled electron transfer, and photochemistry. I am pursuing my PhD in organometallic chemistry at Caltech with <a href="{{ 'https://jcpgroup.caltech.edu/' | absolute_url }}">Prof. Jonas Peters</a>.
+  I am a synthetic chemist working to develop new organometallic complexes that give acess to otherwise difficult chemical space &mdash; carbon&ndash;sulfur bond homolysis, reductive proton coupled electron transfer, and photochemistry. I am pursuing my PhD in organometallic chemistry at Caltech with <a href="https://jcpgroup.caltech.edu/">Prof. Jonas Peters</a>.
 </p>
 
 <div class="stat-row">
   <div class="stat">
     <span class="stat-num">2</span>
-    <span class="stat-label"><a href="https://dkunowilliams.github.io/03_publications/">Publications</a></span>
+    <span class="stat-label"><a href="{{ '/03_publications/' | relative_url }}">Publications</a></span>
   </div>
   <div class="stat">
     <span class="stat-num">PhD</span>
@@ -163,27 +31,27 @@
 <h2>Explore</h2>
 
 <div class="card-grid">
-  <a class="card" href="https://dkunowilliams.github.io/02_experience/">
+  <a class="card" href="{{ '/02_experience/' | relative_url }}">
     <strong>Experience</strong>
     <span>Research and professional roles.</span>
   </a>
-  <a class="card" href="https://dkunowilliams.github.io/03_publications/">
+  <a class="card" href="{{ '/03_publications/' | relative_url }}">
     <strong>Publications</strong>
     <span>Peer-reviewed work, with a short summary of each paper.</span>
   </a>
-  <a class="card" href="https://dkunowilliams.github.io/04_presentations/">
+  <a class="card" href="{{ '/04_presentations/' | relative_url }}">
     <strong>Presentations &amp; Awards</strong>
     <span>Talks, honors, and service.</span>
   </a>
-  <a class="card" href="https://dkunowilliams.github.io/05_projects/">
+  <a class="card" href="{{ '/06_resources/' | relative_url }}">
     <strong>Resources</strong>
     <span>Handouts and references.</span>
   </a>
-  <a class="card" href="https://dkunowilliams.github.io/07_tools/">
+  <a class="card" href="{{ '/07_tools/' | relative_url }}">
     <strong>Tools</strong>
     <span>Software and utilities I have built.</span>
   </a>
-  <a class="card" href="https://dkunowilliams.github.io/08_contact/">
+  <a class="card" href="{{ '/08_contact/' | relative_url }}">
     <strong>Contact</strong>
     <span>Get in touch.</span>
   </a>
@@ -213,13 +81,3 @@
   <p><strong>Analytical.</strong> LCMS, GCMS, HRMS; NMR (variable-temperature and kinetics); X-ray crystallography; EPR; UV-Vis; IR. </p>
   <p><strong>Computational.</strong> Python; Machine Learning; Git and GitHub; SQL; ORCA; DFT geometry optimization, transition-state searches, and excited-state calculations.</p>
 </details>
-
-      </div>
-    </div>
-
-    <label for="sidebar-checkbox" class="sidebar-toggle"></label>
-
-    <script src='https://dkunowilliams.github.io/public/js/script.js'></script>
-    <script src='https://dkunowilliams.github.io/public/js/cv.js'></script>
-  </body>
-</html>

@@ -7,7 +7,7 @@ description: Professional and research experience of Derek Kuno-Williams.
 <p class="lede">Research and professional experience, most recent first. Expand any role for detail.</p>
 
 <details class="disclosure" open>
-  <summary><span class="dates">Sept 2024 &ndash; Present</span><span class="role">Graduate Student Researcher</span><span class="org">California Institute of Technology &middot; Pasadena, CA &middot; <a href="{{ 'https://jcpgroup.caltech.edu/' | absolute_url }}" class="pdf-link">Peters Group</a></span></summary>
+  <summary><span class="dates">Sept 2024 &ndash; Present</span><span class="role">Graduate Student Researcher</span><span class="org">California Institute of Technology &middot; Pasadena, CA &middot; <a href="https://jcpgroup.caltech.edu/" class="pdf-link">Peters Group</a></span></summary>
 
   <p>My doctoral work focuses on developing organometallic models of enzymes that cleave carbon-sulfur bonds. I also develop photoelectrocatalytic PCET mediators for the reductive activation of unactivated organic substrates.</p>
 
@@ -18,7 +18,7 @@ description: Professional and research experience of Derek Kuno-Williams.
 </details>
 
 <details class="disclosure" closed>
-  <summary><span class="dates">Oct 2022 &ndash; May 2024</span><span class="role">Undergraduate Student Researcher</span><span class="org">Tufts University &middot; Medford, MA &middot; <a href="{{ 'https://sites.tufts.edu/zhanginorganiclab/' | absolute_url }}" class="pdf-link">Zhang Group</a> </span></summary>
+  <summary><span class="dates">Oct 2022 &ndash; May 2024</span><span class="role">Undergraduate Student Researcher</span><span class="org">Tufts University &middot; Medford, MA &middot; <a href="https://sites.tufts.edu/zhanginorganiclab/" class="pdf-link">Zhang Group</a> </span></summary>
 
   <ul>
   <li>Studied structural mimics of the organometallic cofactor in lactate racemase</li>
@@ -26,7 +26,7 @@ description: Professional and research experience of Derek Kuno-Williams.
   <li>Mentored new students in lab and taught fundamental synthetic methods</li>
   <li>Published a <a href="https://doi.org/10.1039/d5dt01550b">paper</a> detailing catalytic racemization of L-lactate with a nickel pincer complex</li>
   </ul>
-<p class="note">Summarized in my <a href="{{ 'http://hdl.handle.net/10427/V692TN287' | absolute_url }}" class="pdf-link">undergraduate honors thesis</a>.</p>
+<p class="note">Summarized in my <a href="http://hdl.handle.net/10427/V692TN287" class="pdf-link">undergraduate honors thesis</a>.</p>
 
 </details>
 
@@ -42,7 +42,7 @@ description: Professional and research experience of Derek Kuno-Williams.
 </details>
 
 <details class="disclosure" closed>
-  <summary><span class="dates">Nov 2021 &ndash; Dec 2022</span><span class="role">Undergraduate Student Researcher</span><span class="org">Tufts University &middot; Medford, MA &middot; <a href="{{ 'https://www.macelab.org/' | absolute_url }}" class="pdf-link">Mace Group</a> </span></summary>
+  <summary><span class="dates">Nov 2021 &ndash; Dec 2022</span><span class="role">Undergraduate Student Researcher</span><span class="org">Tufts University &middot; Medford, MA &middot; <a href="https://www.macelab.org/" class="pdf-link">Mace Group</a> </span></summary>
 
   <ul>
   <li>Designed accessible methods of manufacturing microfluidic paper devices</li>
