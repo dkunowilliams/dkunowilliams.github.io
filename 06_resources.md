@@ -4,7 +4,7 @@ title: Resources
 description: Resources.
 ---
 
-<p class="lede">Papers with useful tabulated values</p>
+<p class="lede">Papers with useful tabulated values.</p>
 
 ---
 

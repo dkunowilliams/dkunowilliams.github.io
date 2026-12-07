@@ -21,7 +21,7 @@ description: Tools of Derek Kuno-Williams.
 </details>
 
 <details class="disclosure tool" id="tool-uvvis">
-  <summary><span class="role">UV-Vis spectra and kinetics</span><span class="org">Plot Cary UV-Vis spectra as absorbance or molar absorptivity, or analyse a kinetics run with zero-, first- and second-order fits.</span></summary>
+  <summary><span class="role">UV-Vis spectra and kinetics</span><span class="org">Plot Cary UV-Vis spectra as absorbance or molar absorptivity, or analyze a kinetics run with zero-, first- and second-order fits.</span></summary>
   {% include uvvis.html %}
 </details>
 

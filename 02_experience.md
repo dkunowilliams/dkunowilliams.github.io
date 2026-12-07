@@ -9,7 +9,7 @@ description: Professional and research experience of Derek Kuno-Williams.
 <details class="disclosure" open>
   <summary><span class="dates">Sept 2024 &ndash; Present</span><span class="role">Graduate Student Researcher</span><span class="org">California Institute of Technology &middot; Pasadena, CA &middot; <a href="https://jcpgroup.caltech.edu/" class="pdf-link">Peters Group</a></span></summary>
 
-  <p>My doctoral work focuses on developing organometallic models of enzymes that cleave carbon-sulfur bonds. I also develop photoelectrocatalytic PCET mediators for the reductive activation of unactivated organic substrates.</p>
+  <p>My doctoral work focuses on developing organometallic models of enzymes that cleave carbon&ndash;sulfur bonds. I also develop photoelectrocatalytic PCET mediators for the reductive activation of unactivated organic substrates.</p>
 
   <h4>Teaching and mentoring</h4>
   <ul>
