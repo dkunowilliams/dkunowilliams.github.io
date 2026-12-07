@@ -19,7 +19,10 @@
   const sdToggle = document.getElementById("cv-sd");
   const sdPanel = document.getElementById("cv-sd-panel");
   const sdPlots = document.getElementById("cv-sd-plots");
-  const fitWanted = () => srToggle.checked || sdToggle.checked; // the baseline fit only runs when one of these needs it
+  const srOptions = document.getElementById("cv-sr-options");
+  const fitWanted = () => srToggle.checked; // the baseline fit runs only when scan rate dependence is checked
+  const showBaselines = () => srToggle.checked && blToggle.checked;
+  const showSemiderivative = () => srToggle.checked && sdToggle.checked;
   let sdFn;
   let nextId = 0;
   const fits = new Map(); // "file|cycle|rate|electrolysis" -> { state: "pending" | "done", result }
@@ -50,6 +53,46 @@
   // Converts simple LaTeX (^{}, _{}, \textit, \textbf, \underline, Greek) to the HTML tags Plotly understands
   const GREEK = { alpha: "α", beta: "β", gamma: "γ", delta: "δ", Delta: "Δ", epsilon: "ε", lambda: "λ", mu: "μ", pi: "π", sigma: "σ", omega: "ω", Omega: "Ω",
                   pm: "±", cdot: "·", times: "×", circ: "°", to: "→", rightarrow: "→", leftarrow: "←", approx: "≈", degree: "°" };
+
+  // ---- Legend names: long names wrap onto further lines so the legend stays narrow and the graph keeps its width.
+  // Breaks fall after a space or after _ - . , / ; a word longer than a line is split. Open tags (<i>, <sup>...) are closed and reopened around a break.
+  function wrapLegend(html, maxChars) {
+    const size = s => s.replace(/&[a-zA-Z#0-9]+;/g, "x").length;
+    const parts = String(html).split(/(<[^>]*>)/).filter(s => s !== "");
+    const open = [], lines = [];
+    let line = "", len = 0;
+    const endLine = () => {
+      lines.push(line.replace(/ +$/, "") + open.slice().reverse().map(t => "</" + t.name + ">").join(""));
+      line = open.map(t => t.tag).join(""); len = 0;
+    };
+    parts.forEach(p => {
+      if (p.charAt(0) === "<") {
+        const m = /^<(\/?)([a-zA-Z]+)/.exec(p);
+        if (m && m[1]) { for (let i = open.length - 1; i >= 0; i--) if (open[i].name === m[2]) { open.splice(i, 1); break; } }
+        else if (m && !/\/>$/.test(p)) open.push({ name: m[2], tag: p });
+        line += p;
+        return;
+      }
+      (p.match(/[^ _\-.,\/]+[ _\-.,\/]*|[ _\-.,\/]+/g) || []).forEach(chunk => {
+        let word = chunk;
+        const width = () => size(word.replace(/ +$/, ""));
+        if (len > 0 && len + width() > maxChars) endLine();
+        while (width() > maxChars) {
+          // hard split of a very long unbroken word (entities are kept whole)
+          let cut = 0, n = 0;
+          const re = /&[a-zA-Z#0-9]+;|[\s\S]/g; let mm;
+          while ((mm = re.exec(word)) !== null && n < maxChars) { cut = re.lastIndex; n++; }
+          line += word.slice(0, cut); len += n; endLine();
+          word = word.slice(cut);
+        }
+        line += word; len += size(word);
+      });
+    });
+    if (lines.length === 0) return String(html);
+    endLine();
+    return lines.length === 1 ? String(html) : lines.join("<br>");
+  }
+  const legendChars = () => Math.max(14, Math.min(34, Math.round((plot.clientWidth || 900) * 0.2 / 7)));
   function texToHtml(input) {
     let t = String(input).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\$/g, "");
     t = t.replace(/\\([A-Za-z]+)(?![A-Za-z{])/g, (m, name) => (GREEK[name] !== undefined ? GREEK[name] : m));
@@ -169,7 +212,7 @@
         let result;
         try { result = JSON.parse(sdFn(JSON.stringify(fitPayload(job.file, job.c)))); }
         catch (error) { result = { ok: false, reason: String(error.message).trim().split("\n").pop(), peaks: [] }; }
-        if (fits.size > 60) fits.clear();
+        while (fits.size > 120) fits.delete(fits.keys().next().value); // keep the saved fits; only the oldest are dropped
         fits.set(key, { state: "done", result });
         draw();
       }
@@ -285,7 +328,7 @@
       if (fit) {
         const lo = Math.min(0, ...pts.map(p => p.x)), hi = Math.max(...pts.map(p => p.x));
         traces.push({ x: [lo, hi], y: [fit.slope * lo + fit.intercept, fit.slope * hi + fit.intercept], mode: "lines", type: "scatter", hoverinfo: "skip",
-                      showlegend: false, line: { color: "#555", width: 1, dash: "dot" } });
+                      showlegend: false, line: { color: "#555", width: 2, dash: "dot" } });
         lines.push(styles[kind].title + ": slope " + fmt(fit.slope) + " " + UNIT_NAMES[unit.value] + " (V/s)^-1/2, intercept " + fmt(fit.intercept) + " " + UNIT_NAMES[unit.value] +
                    (fit.r2 === null ? "" : ", R² = " + fit.r2.toFixed(4)) + " (" + pts.length + " points)");
       }
@@ -304,7 +347,7 @@
   // Semiderivative of each fitted cycle with the individual fit components (what the SD-fitter model actually fitted)
   function drawSemiderivative() {
     sdPlots.replaceChildren();
-    if (!sdToggle.checked) return;
+    if (!showSemiderivative()) return;
     const scale = Number(unit.value) * (flip.checked ? -1 : 1);
     const axis = { showline: true, mirror: true, ticks: "outside", zeroline: false, showgrid: false, linecolor: "#222", tickfont: { size: 13 } };
     const notes = [];
@@ -319,14 +362,15 @@
         if (!entry.result.ok) { notes.push(label + ": fit failed (" + entry.result.reason + ")."); return; }
         const v = entry.result.sd;
         const div = document.createElement("div");
+        div.style.height = "440px";
         sdPlots.append(div);
         const y = a => a.map(x => x * scale);
         const traces = [
-          { x: v.t, y: y(v.transform), name: "Semiderivative of data", mode: "lines", line: { color: "#999", width: 1 } },
-          { x: v.t, y: y(v.total), name: "Total fit", mode: "lines", line: { color: "#000", width: 1.6 } },
-          { x: v.t, y: y(v.background), name: "Background (capacitive" + (entry.result.electrolysis ? " + electrolysis" : "") + ")", mode: "lines", line: { color: "#777", width: 1.2, dash: "dot" } },
+          { x: v.t, y: y(v.transform), name: "Semiderivative of data", mode: "lines", line: { color: "#999", width: 3 } },
+          { x: v.t, y: y(v.total), name: "Total fit", mode: "lines", line: { color: "#000", width: 3 } },
+          { x: v.t, y: y(v.background), name: wrapLegend("Background (capacitive" + (entry.result.electrolysis ? " + electrolysis" : "") + ")", legendChars()), mode: "lines", line: { color: "#777", width: 2.5, dash: "dot" } },
         ];
-        v.components.forEach((comp, k) => traces.push({ x: v.t, y: y(comp), name: "Peak " + (k + 1), mode: "lines", line: { color: COLORS[(file.color + k + 1) % COLORS.length], width: 1.4, dash: "dash" } }));
+        v.components.forEach((comp, k) => traces.push({ x: v.t, y: y(comp), name: "Peak " + (k + 1), mode: "lines", line: { color: COLORS[(file.color + k + 1) % COLORS.length], width: 2.5, dash: "dash" } }));
         Plotly.react(div, traces, {
           title: { text: label.replace(/&/g, "&amp;").replace(/</g, "&lt;") + (entry.result.electrolysis ? " (with background electrolysis)" : ""), font: { size: 14 } },
           xaxis: Object.assign({ title: { text: "<i>t</i> / s", font: { size: 15 } } }, axis),
@@ -359,22 +403,22 @@
         traces.push({
           x, y,
           mode: "lines", type: "scatter",
-          name: file.label.trim() ? texToHtml(file.label) : file.name.replace(/&/g, "&amp;").replace(/</g, "&lt;"),
+          name: wrapLegend(file.label.trim() ? texToHtml(file.label) : file.name.replace(/&/g, "&amp;").replace(/</g, "&lt;"), legendChars()),
           legendgroup: "file" + f,
           showlegend: first,
-          line: { color: COLORS[file.color % COLORS.length], width: 1.6 },
+          line: { color: COLORS[file.color % COLORS.length], width: 3 },
         });
         first = false;
         if (analysing) {
           const r = segmentResult(file, s, x, y, reference, scale);
           if (r.pending) needFit = true;
           found.push({ f, s, r });
-          if (r.ok && blToggle.checked) {
+          if (r.ok && showBaselines()) {
             const color = COLORS[file.color % COLORS.length];
             const common = { mode: "lines", type: "scatter", legendgroup: "file" + f, showlegend: false, hoverinfo: "skip" };
             r.peaks.forEach(q => {
-              traces.push(Object.assign({ x: q.baseline.x, y: q.baseline.y, line: { color, width: 1.2, dash: "dot" } }, common));
-              traces.push(Object.assign({ x: [q.ep, q.ep], y: [q.base_at_peak, q.peak_y], line: { color, width: 2 } }, common));
+              traces.push(Object.assign({ x: q.baseline.x, y: q.baseline.y, line: { color, width: 2, dash: "dot" } }, common));
+              traces.push(Object.assign({ x: [q.ep, q.ep], y: [q.base_at_peak, q.peak_y], line: { color, width: 3 } }, common));
             });
           }
         }
@@ -383,7 +427,7 @@
     files.forEach((file, f) => {
       if (!file.infoEl) return;
       file.infoEl.textContent = !file.visible ? "" : analysing ? describeFile(file, found.filter(item => item.f === f))
-        : "Turn on the scan rate dependence or semiderivative graph to fit baselines and find E½.";
+        : "Turn on scan rate dependence to fit baselines and find E½.";
     });
     if (srToggle.checked) drawScanRate(found);
     drawSemiderivative();
@@ -505,12 +549,38 @@
 
   function updatePanels() {
     srPanel.style.display = srToggle.checked ? "block" : "none";
-    winPanel.style.display = srToggle.checked || blToggle.checked ? "block" : "none";
-    sdPanel.style.display = sdToggle.checked ? "block" : "none";
+    winPanel.style.display = srToggle.checked ? "block" : "none";
+    sdPanel.style.display = showSemiderivative() ? "block" : "none";
+    // the baseline options only mean something while scan rate dependence is on
+    [blToggle, sdToggle, elecToggle].forEach(el => { el.disabled = !srToggle.checked; });
+    srOptions.style.opacity = srToggle.checked ? "" : "0.5";
   }
   srToggle.addEventListener("change", () => { updatePanels(); renderList(); draw(); });
+
+  // ---- Reset: clears the loaded files, every setting and the graphs (asked for by the Reset button, after confirmation)
+  function resetControls(root, fileInput) {
+    root.querySelectorAll("input, select, textarea").forEach(el => {
+      if (el === fileInput) { el.value = ""; return; }
+      if (el.type === "checkbox" || el.type === "radio") el.checked = el.defaultChecked;
+      else if (el.tagName === "SELECT") { const i = Array.from(el.options).findIndex(o => o.defaultSelected); el.selectedIndex = i >= 0 ? i : 0; }
+      else el.value = el.defaultValue;
+    });
+  }
+  const purge = el => { try { if (typeof Plotly !== "undefined") Plotly.purge(el); } catch (e) { /* nothing drawn yet */ } };
+  root.addEventListener("tool-reset", () => {
+    files.length = 0; nextColor = 0; nextId = 0; fits.clear(); clearTimeout(fitTimer);
+    resetControls(root, fileInput);
+    sdPlots.replaceChildren();
+    srText.textContent = "";
+    updatePanels();
+    renderList();
+    draw();
+    purge(plot); purge(srPlot);
+    status.textContent = "Ready. Choose a file.";
+  });
   blToggle.addEventListener("change", () => { updatePanels(); draw(); });
   sdToggle.addEventListener("change", () => { updatePanels(); draw(); });
+  updatePanels();
 
   // Saved figures are 6 x 4 inches at 600 dpi (3600 x 2400 px). Plotly does not write the dpi into a PNG, so it is added here.
   const DPI = 600, WIDTH_IN = 6, HEIGHT_IN = 4, BASE_PX = 900;

@@ -1,0 +1,98 @@
+<div id="mf" data-worker="{{ '/public/js/mossfit-worker.js' | relative_url }}" data-py="{{ '/public/py/' | relative_url }}" data-pyodide="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/">
+  <p>Fit a ⁵⁷Fe Mössbauer spectrum as a sum of quadrupole doublets (Lorentzian or Voigt lines) with the <code>mossfit</code> Python code, which runs in your browser. Files stay on your computer. The first fit downloads the Python libraries (numpy, scipy), which takes a little while.</p>
+  <p class="note">File format: two columns, velocity (mm/s) and intensity (% transmission change: 0 off resonance, absorption dips negative), after any header. Everything before the two columns is ignored. The spectrum must already be folded.</p>
+  <p><input type="file" id="mf-file" aria-label="Mössbauer spectrum file">
+     <button type="button" class="tool-reset" data-reset-tool="mf" data-tool-name="Mössbauer">Reset tool</button></p>
+
+  <fieldset style="border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
+    <legend>Data</legend>
+    <p><label>Reference velocity, δ ref (mm/s) <input type="number" id="mf-iso" step="any" value="0" style="width:6rem"></label>
+       <span class="note">Subtracted from the velocity axis; e.g. the α-Fe centroid, so that δ is reported versus α-Fe.</span>
+       <label style="margin-left:1rem"><input type="checkbox" id="mf-reverse"> Flip the velocity axis</label></p>
+    <p id="mf-data-info" class="note" role="status"></p>
+  </fieldset>
+
+  <fieldset style="border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
+    <legend>Model</legend>
+    <p><label>Line shape
+        <select id="mf-shape"><option value="lorentzian" selected>Lorentzian</option><option value="voigt">Voigt</option></select></label>
+       <label style="margin-left:1rem">Number of doublets <input type="number" id="mf-n" min="1" max="8" step="1" value="1" style="width:4rem"></label>
+       <span class="note">Voigt: the widths are Gaussian FWHM, convolved with a Lorentzian of FWHM Γ Lorentz (0.19 mm/s, fixed, the natural line width, unless you fit it).</span></p>
+    <p><label><input type="checkbox" id="mf-equal" checked> Equal left and right line widths in each doublet</label></p>
+    <p><label><input type="checkbox" id="mf-sym" checked> 1:1 line areas in each doublet (untick to fit the area ratio)</label></p>
+    <p><label><input type="checkbox" id="mf-shared"> One line width for all doublets</label></p>
+    <p><label><input type="checkbox" id="mf-fitgl"> Fit the Lorentzian width (Voigt only)</label>
+       <label style="margin-left:1rem"><input type="checkbox" id="mf-fitslope"> Fit a sloping baseline</label></p>
+    <p><label><input type="checkbox" id="mf-wmoss"> WMOSS conventions (lines normalised inside the measured window; the Voigt width becomes the WMOSS width parameter)</label></p>
+  </fieldset>
+
+  <fieldset style="border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
+    <legend>Optimizer</legend>
+    <p><label>Method
+        <select id="mf-method">
+          <option value="trf" selected>trf: trust-region reflective, bounded (default)</option>
+          <option value="lm">lm: Levenberg–Marquardt, unbounded</option>
+          <option value="dogbox">dogbox: bounded least squares</option>
+          <option value="nelder-mead">nelder-mead: simplex, bounded</option>
+          <option value="powell">powell: derivative-free</option>
+          <option value="l-bfgs-b">l-bfgs-b: quasi-Newton on χ², bounded</option>
+          <option value="differential-evolution">differential-evolution: global search + polish (slow)</option>
+          <option value="dual-annealing">dual-annealing: global search + polish (slow)</option>
+        </select></label></p>
+    <p><label>Maximum evaluations <input type="number" id="mf-maxevals" min="1" step="1" placeholder="auto" style="width:7rem"></label>
+       <label style="margin-left:1rem">Random restarts <input type="number" id="mf-restarts" min="0" step="1" value="0" style="width:4rem"></label>
+       <label style="margin-left:1rem"><input type="checkbox" id="mf-varpro" checked> Solve baseline and areas exactly at every step</label></p>
+  </fieldset>
+
+  <p>
+    <button type="button" id="mf-guess" disabled>Auto guess</button>
+    <button type="button" id="mf-fit" disabled>▶ Fit</button>
+    <button type="button" id="mf-stop" disabled>■ Stop</button>
+    <button type="button" id="mf-compare" disabled>Compare all optimizers</button>
+    <button type="button" id="mf-clear" disabled>Remove fit</button>
+  </p>
+  <p id="mf-status" class="note" role="status">Ready. Choose a spectrum file.</p>
+
+  <p><label><input type="checkbox" id="mf-sigma"> Show the standard deviation (±σ) of each data point</label></p>
+  <div id="mf-plot"></div>
+  <div id="mf-chi-plot" style="height:300px; position:relative; overflow:hidden; display:none"></div>
+  <p id="mf-replay-row" style="display:none">
+    <button type="button" id="mf-play">▶ Replay the fit</button>
+    <label style="margin-left:.5rem">Speed
+      <select id="mf-speed">
+        <option value="0.25">0.25×</option>
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+        <option value="8">8×</option>
+        <option value="16">16×</option>
+        <option value="32">32×</option>
+        <option value="64">64×</option>
+      </select></label>
+    <input type="range" id="mf-slider" min="0" max="0" value="0" step="1" style="width:min(28rem, 60%); vertical-align:middle" aria-label="Fit frame">
+    <span id="mf-replay-info" class="note"></span>
+  </p>
+  <p>
+    <button type="button" id="mf-png">Save PNG</button>
+    <button type="button" id="mf-svg">Save SVG</button>
+    <button type="button" id="mf-save-report" disabled>Save report</button>
+    <button type="button" id="mf-save-json" disabled>Save results (JSON)</button>
+    <button type="button" id="mf-save-csv" disabled>Save curves (CSV)</button>
+  </p>
+
+  <h4>Doublet names</h4>
+  <p class="note">Shown in the legend; leave blank for “doublet 1”, “doublet 2”, … LaTeX-style text works: <code>^{2+}</code>, <code>_{2}</code>, <code>\textit{...}</code>.</p>
+  <div id="mf-names"></div>
+
+  <h4>Parameters</h4>
+  <p class="note">Type a value to move the model. Untick <em>free</em> to hold a parameter fixed. A tied parameter (for example the right width, “= D1.wL”) follows the one it points to; use <em>release</em> to let it float. Errors appear after a fit.</p>
+  <div id="mf-params" style="overflow-x:auto"></div>
+  <p>
+    <button type="button" id="mf-save-params" disabled>Save parameters (JSON)</button>
+    <label>Load parameters <input type="file" id="mf-load-params" accept=".json" aria-label="Parameter file"></label>
+  </p>
+  <pre id="mf-report" style="display:none; overflow-x:auto; font-size:.8rem"></pre>
+  <pre id="mf-compare-out" style="display:none; overflow-x:auto; font-size:.75rem"></pre>
+</div>
+<script src="{{ '/public/js/mossfit.js' | relative_url }}"></script>

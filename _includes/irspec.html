@@ -1,6 +1,7 @@
 <div id="ir">
-  <p>Choose one or more infrared spectra: Bruker OPUS files (<code>.0</code>, <code>.1</code>, …) or text files (<code>.txt</code>, <code>.dpt</code>, <code>.csv</code>) with wavenumber in the first column and intensity in the next.</p>
-  <p><input type="file" id="ir-files" multiple aria-label="IR spectrum files"></p>
+  <p>Choose one or more infrared spectra: Bruker OPUS files (<code>.0</code>, <code>.1</code>, …) or text files (<code>.txt</code>, <code>.dpt</code>, <code>.csv</code>) with wavenumber in the first column and intensity in the next. Files stay on your computer.</p>
+  <p><input type="file" id="ir-files" multiple aria-label="IR spectrum files">
+     <button type="button" class="tool-reset" data-reset-tool="ir" data-tool-name="IR spectra">Reset tool</button></p>
 
   <fieldset style="border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
     <legend>Plot options</legend>
@@ -16,6 +17,7 @@
       <span class="note">Every spectrum is converted to this quantity (A = −log<sub>10</sub> T). The type of each file is detected automatically; correct it below if it is wrong.</span></p>
   </fieldset>
 
+  <p class="note">Legend names accept LaTeX-style text: <code>^{2}</code> superscript, <code>_{2}</code> subscript, <code>\textit{...}</code> italic, <code>\textbf{...}</code> bold, <code>\underline{...}</code> underline, plus <code>\mu</code>, <code>\Delta</code>, <code>\pm</code>. Leave a name blank to use the file name.</p>
   <div id="ir-list"></div>
   <p id="ir-status" class="note" role="status">Ready. Choose a file.</p>
   <div id="ir-plot"></div>
@@ -25,5 +27,4 @@
     <button type="button" id="ir-csv">Save data (CSV)</button>
   </p>
 </div>
-<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
 <script src="{{ '/public/js/irspec.js' | relative_url }}"></script>

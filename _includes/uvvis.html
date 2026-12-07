@@ -1,6 +1,7 @@
 <div id="uv">
-  <p>Choose one or more UV-Vis files (CSV). Cary files with several spectra, each as a wavelength and absorbance column pair, are read automatically; so are simple wavelength + absorbance files.</p>
-  <p><input type="file" id="uv-files" accept=".csv,.txt,.dat,.tsv" multiple aria-label="UV-Vis data files"></p>
+  <p>Choose one or more UV-Vis files (CSV). Cary files with several spectra, each as a wavelength and absorbance column pair, are read automatically; so are simple wavelength + absorbance files. Files stay on your computer.</p>
+  <p><input type="file" id="uv-files" accept=".csv,.txt,.dat,.tsv" multiple aria-label="UV-Vis data files">
+     <button type="button" class="tool-reset" data-reset-tool="uv" data-tool-name="UV-Vis">Reset tool</button></p>
 
   <p><strong>Mode:</strong>
     <label><input type="radio" name="uv-mode" id="uv-mode-single" checked> Single spectra</label>
@@ -48,6 +49,7 @@
     <p id="uv-kin-info" class="note" role="status"></p>
   </fieldset>
 
+  <p class="note">Legend names accept LaTeX-style text: <code>^{2}</code> superscript, <code>_{2}</code> subscript, <code>\textit{...}</code> italic, <code>\textbf{...}</code> bold, <code>\underline{...}</code> underline, plus <code>\mu</code>, <code>\Delta</code>, <code>\pm</code>. Leave a name blank to use the name stored in the file.</p>
   <div id="uv-list"></div>
   <p id="uv-status" class="note" role="status">Ready. Choose a file.</p>
   <div id="uv-plot"></div>
@@ -65,5 +67,4 @@
     </p>
   </div>
 </div>
-<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
 <script src="{{ '/public/js/uvvis.js' | relative_url }}"></script>

@@ -4,18 +4,54 @@ title: Tools
 description: Tools of Your Name.
 ---
 
-<p class="lede">Software and utilities I have built and use.</p>
+<p class="lede">Software and utilities I have built.</p>
 
-<p class="note">Names accept LaTeX-style text: <code>^{2}</code> superscript, <code>_{2}</code> subscript, <code>\textit{...}</code> italic, <code>\textbf{...}</code> bold, <code>\underline{...}</code> underline, plus <code>\mu</code>, <code>\Delta</code>, <code>\pm</code>. Leave a name blank to use the file name.</p>
+## Data plotting tools
 
-## Cyclic Voltammetry
+<p class="note">Each tool runs in your browser and your files never leave your computer. Select a tool to open it.</p>
 
-{% include cvplotter.html %}
+<div class="tools-wide">
 
-## UV-Vis
+<details class="disclosure tool" id="tool-cv">
+  <summary><span class="role">Cyclic voltammetry plotter</span><span class="org">Plot CH Instruments and EC-Lab voltammograms, with baseline-corrected peak currents, semiderivative fitting and peak current against the square root of scan rate.</span></summary>
+  {% include cvplotter.html %}
+</details>
 
-{% include uvvis.html %}
+<details class="disclosure tool" id="tool-uvvis">
+  <summary><span class="role">UV-Vis spectra and kinetics</span><span class="org">Plot Cary UV-Vis spectra as absorbance or molar absorptivity, or analyse a kinetics run with zero-, first- and second-order fits.</span></summary>
+  {% include uvvis.html %}
+</details>
 
-## IR Spectroscopy
+<details class="disclosure tool" id="tool-ir">
+  <summary><span class="role">IR spectra plotter</span><span class="org">Plot Bruker OPUS, .txt and .dpt infrared spectra, converting between absorbance and transmittance, with wavenumber limits and a choice of which spectra to show.</span></summary>
+  {% include irspec.html %}
+</details>
 
-{% include irspec.html %}
+<details class="disclosure tool" id="tool-mossbauer">
+  <summary><span class="role">Mössbauer spectra fitting</span><span class="org">Fit ⁵⁷Fe Mössbauer spectra as sums of Lorentzian or Voigt quadrupole doublets, with automatic starting values, a choice of eight optimizers and an animated fit.</span></summary>
+  {% include mossfit.html %}
+</details>
+
+</div>
+
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script src="{{ '/public/js/toolreset.js' | relative_url }}"></script>
+<script>
+  // wide layout for this page (see cv.css)
+  var wrapEl = document.querySelector(".wrap");
+  if (wrapEl) wrapEl.classList.add("wide-page");
+</script>
+<script>
+  // A plot drawn while its section was closed has no width; resize the plots when a section is opened.
+  document.querySelectorAll("details.tool").forEach(function (d) {
+    d.addEventListener("toggle", function () {
+      if (!d.open || !window.Plotly) return;
+      d.querySelectorAll(".js-plotly-plot").forEach(function (p) { try { Plotly.Plots.resize(p); } catch (e) {} });
+    });
+  });
+  // a link such as tools.html#tool-uvvis opens that tool
+  if (location.hash && /^#tool-/.test(location.hash)) {
+    var target = document.querySelector(location.hash);
+    if (target && target.tagName === "DETAILS") target.open = true;
+  }
+</script>

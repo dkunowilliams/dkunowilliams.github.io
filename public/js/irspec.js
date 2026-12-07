@@ -30,6 +30,46 @@
   }
   const escapeHtml = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
 
+
+  // ---- Legend names: long names wrap onto further lines so the legend stays narrow and the graph keeps its width.
+  // Breaks fall after a space or after _ - . , / ; a word longer than a line is split. Open tags (<i>, <sup>...) are closed and reopened around a break.
+  function wrapLegend(html, maxChars) {
+    const size = s => s.replace(/&[a-zA-Z#0-9]+;/g, "x").length;
+    const parts = String(html).split(/(<[^>]*>)/).filter(s => s !== "");
+    const open = [], lines = [];
+    let line = "", len = 0;
+    const endLine = () => {
+      lines.push(line.replace(/ +$/, "") + open.slice().reverse().map(t => "</" + t.name + ">").join(""));
+      line = open.map(t => t.tag).join(""); len = 0;
+    };
+    parts.forEach(p => {
+      if (p.charAt(0) === "<") {
+        const m = /^<(\/?)([a-zA-Z]+)/.exec(p);
+        if (m && m[1]) { for (let i = open.length - 1; i >= 0; i--) if (open[i].name === m[2]) { open.splice(i, 1); break; } }
+        else if (m && !/\/>$/.test(p)) open.push({ name: m[2], tag: p });
+        line += p;
+        return;
+      }
+      (p.match(/[^ _\-.,\/]+[ _\-.,\/]*|[ _\-.,\/]+/g) || []).forEach(chunk => {
+        let word = chunk;
+        const width = () => size(word.replace(/ +$/, ""));
+        if (len > 0 && len + width() > maxChars) endLine();
+        while (width() > maxChars) {
+          // hard split of a very long unbroken word (entities are kept whole)
+          let cut = 0, n = 0;
+          const re = /&[a-zA-Z#0-9]+;|[\s\S]/g; let mm;
+          while ((mm = re.exec(word)) !== null && n < maxChars) { cut = re.lastIndex; n++; }
+          line += word.slice(0, cut); len += n; endLine();
+          word = word.slice(cut);
+        }
+        line += word; len += size(word);
+      });
+    });
+    if (lines.length === 0) return String(html);
+    endLine();
+    return lines.length === 1 ? String(html) : lines.join("<br>");
+  }
+  const legendChars = () => Math.max(14, Math.min(34, Math.round((plot.clientWidth || 900) * 0.2 / 7)));
   // ---- Absorbance <-> transmittance
   function toAbsorbance(v, kind) {
     if (kind === "A") return v;
@@ -259,8 +299,8 @@
       if (raw) anyRaw = true; else anyConv = true;
       traces.push({
         x: xs, y: ys, yaxis: axis, mode: "lines", connectgaps: false,
-        name: s.label.trim() ? texToHtml(s.label) : escapeHtml(s.name),
-        line: { color: COLORS[s.color % COLORS.length], width: 1.4 },
+        name: wrapLegend(s.label.trim() ? texToHtml(s.label) : escapeHtml(s.name), legendChars()),
+        line: { color: COLORS[s.color % COLORS.length], width: 3 },
         hovertemplate: "%{x:.1f} cm⁻¹<br>%{y:.4g}<extra></extra>",
       });
       let note;
@@ -376,6 +416,26 @@
   });
   [minInput, maxInput].forEach(el => el.addEventListener("input", draw));
   modeSelect.addEventListener("change", () => { modeTouched = true; draw(); });
+
+  // ---- Reset: clears the loaded files, every setting and the graphs (asked for by the Reset button, after confirmation)
+  function resetControls(root, fileInput) {
+    root.querySelectorAll("input, select, textarea").forEach(el => {
+      if (el === fileInput) { el.value = ""; return; }
+      if (el.type === "checkbox" || el.type === "radio") el.checked = el.defaultChecked;
+      else if (el.tagName === "SELECT") { const i = Array.from(el.options).findIndex(o => o.defaultSelected); el.selectedIndex = i >= 0 ? i : 0; }
+      else el.value = el.defaultValue;
+    });
+  }
+  const purge = el => { try { if (typeof Plotly !== "undefined") Plotly.purge(el); } catch (e) { /* nothing drawn yet */ } };
+  const toolRoot = document.getElementById("ir");
+  if (toolRoot) toolRoot.addEventListener("tool-reset", () => {
+    spectra.length = 0; nextColor = 0; modeTouched = false;
+    resetControls(toolRoot, fileInput);
+    renderList();
+    draw();
+    purge(plot);
+    status.textContent = "Ready. Choose a file.";
+  });
 
   // ---- Saving: 600 dpi PNG (6 x 4 in), SVG, or the plotted data as CSV
   const DPI = 600, WIDTH_IN = 6, HEIGHT_IN = 4, BASE_PX = 900;

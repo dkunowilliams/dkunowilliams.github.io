@@ -547,3 +547,84 @@ figcaption {
   margin-left: auto;
   margin-right: auto;
 }
+
+/* ---------- Tools: each tool is a closed dropdown showing its name and description ---------- */
+
+.disclosure.tool > summary .role { font-size: 1.05rem; }
+.disclosure.tool > summary .org { margin-top: .15rem; line-height: 1.4; }
+.disclosure.tool > *:not(summary) { padding-left: 1rem; padding-right: 1rem; }
+.disclosure.tool > div { padding-top: .5rem; }
+.disclosure.tool[open] > summary { border-bottom: 1px solid var(--rule); }
+.disclosure.tool fieldset { max-width: 100%; min-width: 0; }
+.disclosure.tool .js-plotly-plot { max-width: 100%; }
+
+/* Tools: the whole page (masthead, title, intro text and the tools) uses 85% of the screen width instead of the narrow text column.
+   .wide-page is set by a small script in 07_tools.md; :has() does the same without it in current browsers. */
+
+@media (min-width: 48rem) {
+  .wrap.wide-page .container,
+  .wrap:has(.tools-wide) .container {
+    max-width: 85vw;
+  }
+}
+
+.tools-wide { min-width: 0; }
+
+/* Fixed heights keep a redrawn graph from growing into the dropdown below it; nothing can paint outside its box */
+
+#cv-plot, #uv-plot, #ir-plot, #mf-plot {
+  position: relative;
+  overflow: hidden;
+  height: clamp(420px, 36vw, 680px);
+}
+#mf-plot { height: clamp(520px, 46vw, 820px); }
+
+#cv-sr-plot { position: relative; overflow: hidden; height: 440px; }
+#cv-sd-plots > div, #uv-kin-plot { position: relative; overflow: hidden; }
+
+.disclosure.tool { overflow: hidden; clear: both; }
+.disclosure.tool > div { max-width: 100%; }
+
+/* Reset button and its "Are you sure?" popup */
+
+.tool-reset {
+  margin-left: .75rem;
+  padding: .3rem .8rem;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--accent);
+  font-family: "PT Sans", Helvetica, Arial, sans-serif;
+  font-size: .85rem;
+  cursor: pointer;
+}
+
+.tool-reset:hover { background: var(--accent); color: #fff; }
+
+.confirm-dialog {
+  max-width: 24rem;
+  width: calc(100vw - 2rem);
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, .25);
+}
+
+.confirm-dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.confirm-dialog h3 { margin: 0 0 .5rem; font-family: "PT Sans", Helvetica, Arial, sans-serif; }
+.confirm-dialog p { margin: 0 0 1.1rem; }
+
+.confirm-actions { display: flex; justify-content: flex-end; gap: .6rem; }
+
+.confirm-actions button {
+  padding: .4rem 1rem;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  font-family: "PT Sans", Helvetica, Arial, sans-serif;
+  font-size: .95rem;
+  cursor: pointer;
+}
+
+.confirm-cancel { background: #fff; color: var(--accent); }
+.confirm-yes { background: var(--accent); color: #fff; }
+.confirm-actions button:focus-visible { outline: 2px solid var(--text, #222); outline-offset: 2px; }

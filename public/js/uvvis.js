@@ -134,6 +134,46 @@
     return u || "min";
   }
 
+
+  // ---- Legend names: long names wrap onto further lines so the legend stays narrow and the graph keeps its width.
+  // Breaks fall after a space or after _ - . , / ; a word longer than a line is split. Open tags (<i>, <sup>...) are closed and reopened around a break.
+  function wrapLegend(html, maxChars) {
+    const size = s => s.replace(/&[a-zA-Z#0-9]+;/g, "x").length;
+    const parts = String(html).split(/(<[^>]*>)/).filter(s => s !== "");
+    const open = [], lines = [];
+    let line = "", len = 0;
+    const endLine = () => {
+      lines.push(line.replace(/ +$/, "") + open.slice().reverse().map(t => "</" + t.name + ">").join(""));
+      line = open.map(t => t.tag).join(""); len = 0;
+    };
+    parts.forEach(p => {
+      if (p.charAt(0) === "<") {
+        const m = /^<(\/?)([a-zA-Z]+)/.exec(p);
+        if (m && m[1]) { for (let i = open.length - 1; i >= 0; i--) if (open[i].name === m[2]) { open.splice(i, 1); break; } }
+        else if (m && !/\/>$/.test(p)) open.push({ name: m[2], tag: p });
+        line += p;
+        return;
+      }
+      (p.match(/[^ _\-.,\/]+[ _\-.,\/]*|[ _\-.,\/]+/g) || []).forEach(chunk => {
+        let word = chunk;
+        const width = () => size(word.replace(/ +$/, ""));
+        if (len > 0 && len + width() > maxChars) endLine();
+        while (width() > maxChars) {
+          // hard split of a very long unbroken word (entities are kept whole)
+          let cut = 0, n = 0;
+          const re = /&[a-zA-Z#0-9]+;|[\s\S]/g; let mm;
+          while ((mm = re.exec(word)) !== null && n < maxChars) { cut = re.lastIndex; n++; }
+          line += word.slice(0, cut); len += n; endLine();
+          word = word.slice(cut);
+        }
+        line += word; len += size(word);
+      });
+    });
+    if (lines.length === 0) return String(html);
+    endLine();
+    return lines.length === 1 ? String(html) : lines.join("<br>");
+  }
+  const legendChars = () => Math.max(14, Math.min(34, Math.round((plot.clientWidth || 900) * 0.2 / 7)));
   // ---- Plot
   const positive = input => { const v = parseFloat(input.value); return Number.isFinite(v) && v > 0 ? v : null; };
   const limit = input => { const v = parseFloat(input.value); return Number.isFinite(v) ? v : null; };
@@ -163,8 +203,8 @@
       if (factor === null) anyAu = true; else anyEps = true;
       traces.push({
         x: xs, y: ys, yaxis: axis, mode: "lines", connectgaps: false,
-        name: s.label.trim() ? texToHtml(s.label) : s.name.replace(/&/g, "&amp;").replace(/</g, "&lt;"),
-        line: { color: COLORS[s.color % COLORS.length], width: 1.6 },
+        name: wrapLegend(s.label.trim() ? texToHtml(s.label) : s.name.replace(/&/g, "&amp;").replace(/</g, "&lt;"), legendChars()),
+        line: { color: COLORS[s.color % COLORS.length], width: 3 },
         hovertemplate: "%{x:.1f} nm<br>%{y:.4g}<extra></extra>",
       });
       s.noteEl.textContent = (factor === null ? "Plotted in a.u." : "Plotted as ε (path length " + (positive(s.pathInput) || 1) + " cm" + (positive(s.pathInput) ? "" : ", assumed") + ").") +
@@ -174,21 +214,22 @@
     if (!traces.length) { Plotly.purge(plot); status.textContent = spectra.length ? "Select at least one spectrum to plot." : "Ready. Choose a file."; return; }
     status.textContent = "";
 
-    const axisStyle = { showline: true, mirror: true, ticks: "outside", zeroline: false, showgrid: false, linecolor: "#222", tickfont: { size: 14 } };
+    // same look as the kinetics plot: open axes (no top or right line) and 18 pt titles; spectrum colours are unchanged
+    const axisStyle = noTopRight;
     const padded = ([a, b]) => (Number.isFinite(a) ? [a - 0.05 * ((b - a) || 1), b + 0.05 * ((b - a) || 1)] : undefined);
     const layout = {
-      xaxis: Object.assign({ title: { text: "Wavelength / nm", font: { size: 16 } }, range: lo !== null || hi !== null ? [lo !== null ? lo : Math.min(...spectra.flatMap(s => s.x)), hi !== null ? hi : Math.max(...spectra.flatMap(s => s.x))] : undefined, autorange: lo === null && hi === null }, axisStyle),
+      xaxis: Object.assign({ title: { text: "Wavelength / nm", font: { size: 18 } }, range: lo !== null || hi !== null ? [lo !== null ? lo : Math.min(...spectra.flatMap(s => s.x)), hi !== null ? hi : Math.max(...spectra.flatMap(s => s.x))] : undefined, autorange: lo === null && hi === null }, axisStyle),
       yaxis: Object.assign({
-        title: { text: anyEps ? "<i>ε</i> / M<sup>−1</sup> cm<sup>−1</sup>" : "Absorbance / a.u.", font: { size: 16 } },
+        title: { text: anyEps ? "<i>ε</i> / M<sup>−1</sup> cm<sup>−1</sup>" : "Absorbance", font: { size: 18 } },
         range: padded(anyEps ? range.y : range.y2), exponentformat: "power",
       }, axisStyle),
-      margin: { l: 90, r: anyEps && anyAu ? 80 : 20, t: 30, b: 70 },
+      margin: { l: 90, r: anyEps && anyAu ? 80 : 20, t: 20, b: 70 },
       paper_bgcolor: "#fff", plot_bgcolor: "#fff", showlegend: true,
       legend: { orientation: "v", x: anyEps && anyAu ? 1.12 : 1.02, xanchor: "left", y: 1, yanchor: "top", bgcolor: "rgba(255,255,255,0)", borderwidth: 0 },
       hovermode: "closest",
     };
     if (anyEps && anyAu) {
-      layout.yaxis2 = Object.assign({ title: { text: "Absorbance / a.u.", font: { size: 16 } }, overlaying: "y", side: "right", range: padded(range.y2) }, axisStyle, { mirror: false });
+      layout.yaxis2 = Object.assign({ title: { text: "Absorbance", font: { size: 18 } }, overlaying: "y", side: "right", range: padded(range.y2) }, axisStyle, { mirror: false });
     } else if (!anyEps) {
       // all a.u.: traces were assigned to y2, so move them to the single left axis
       traces.forEach(t => { t.yaxis = "y"; });
@@ -605,6 +646,29 @@
   kinUnit.addEventListener("change", draw);
   kinLegend.addEventListener("change", draw);
   window.__uvKinetics = { linfit };
+
+  // ---- Reset: clears the loaded files, every setting and the graphs (asked for by the Reset button, after confirmation)
+  function resetControls(root, fileInput) {
+    root.querySelectorAll("input, select, textarea").forEach(el => {
+      if (el === fileInput) { el.value = ""; return; }
+      if (el.type === "checkbox" || el.type === "radio") el.checked = el.defaultChecked;
+      else if (el.tagName === "SELECT") { const i = Array.from(el.options).findIndex(o => o.defaultSelected); el.selectedIndex = i >= 0 ? i : 0; }
+      else el.value = el.defaultValue;
+    });
+  }
+  const purge = el => { try { if (typeof Plotly !== "undefined") Plotly.purge(el); } catch (e) { /* nothing drawn yet */ } };
+  const toolRoot = document.getElementById("uv");
+  if (toolRoot) toolRoot.addEventListener("tool-reset", () => {
+    spectra.length = 0; timeTraces.length = 0; nextColor = 0; fitState = null;
+    resetControls(toolRoot, fileInput);
+    kinInfo.textContent = "";
+    fitsBox.style.display = "none";
+    purge(fitsPlot);
+    renderList();
+    draw();
+    purge(plot);
+    status.textContent = "Ready. Choose a file.";
+  });
 
   if (typeof Plotly === "undefined") status.textContent = "The Plotly library did not load. Check your internet connection and the browser console (F12).";
 })();
