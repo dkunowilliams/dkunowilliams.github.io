@@ -10,7 +10,8 @@
  *   data-sample-select (optional) id of a <select> in which to pick the loaded file afterwards
  *
  * The files are fetched, put into the tool's file input and a "change" event is sent,
- * so the tool loads them exactly as if they had been chosen by hand.
+ * so the tool loads them exactly as if they had been chosen by hand. Each button then stays
+ * disabled (a second click would load a duplicate copy) until the tool's "Reset tool" is used.
  */
 (function () {
   'use strict';
@@ -54,15 +55,32 @@
       input.files = transfer.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
       if (button.dataset.sampleSelect) await choose(button.dataset.sampleSelect, transfer.files[0].name);
+      button.dataset.loaded = 'true'; // loading it again would add a duplicate copy
     } catch (error) {
       window.alert('The example data could not be loaded: ' + error.message);
     } finally {
-      button.disabled = false;
       button.textContent = label;
+      button.disabled = button.dataset.loaded === 'true';
+      if (button.disabled) button.title = 'Already loaded. Press "Reset tool" to start over.';
     }
+  }
+
+  // The tool's root element: the one its "Reset tool" button points at (toolreset.js).
+  function toolRoot(button) {
+    for (var el = button.parentElement; el; el = el.parentElement) {
+      if (el.id && document.querySelector('[data-reset-tool="' + el.id + '"]')) return el;
+    }
+    return null;
   }
 
   document.querySelectorAll('button[data-sample-input]').forEach(function (button) {
     button.addEventListener('click', function () { loadSample(button); });
+    // after "Reset tool" the example can be loaded again
+    var root = toolRoot(button);
+    if (root) root.addEventListener('tool-reset', function () {
+      delete button.dataset.loaded;
+      button.disabled = false;
+      button.removeAttribute('title');
+    });
   });
 })();
