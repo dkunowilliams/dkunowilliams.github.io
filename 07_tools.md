@@ -10,6 +10,9 @@ description: Tools of Derek Kuno-Williams.
 
 <p class="note">Each tool runs in your browser and your files never leave your computer. Select a tool to open it.</p>
 
+<!-- Plotly must load before the tool scripts below, which check for it as soon as they run. -->
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+
 <div class="tools-wide">
 
 <details class="disclosure tool" id="tool-cv">
@@ -34,7 +37,6 @@ description: Tools of Derek Kuno-Williams.
 
 </div>
 
-<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
 <script src="{{ '/public/js/toolreset.js' | relative_url }}"></script>
 <script>
   // wide layout for this page (see cv.css)
