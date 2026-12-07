@@ -654,3 +654,41 @@ figcaption {
   box-shadow: 0 0 0 3px var(--accent);
   background-color: #fff8f2;
 }
+
+/* Structure and orbital viewer (public/js/molview.js) */
+
+.mv-view {
+  position: relative;
+  height: 560px;
+  margin: .6rem 0;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #fff;
+  touch-action: none;
+}
+.mv-view canvas { display: block; cursor: crosshair; }
+.mv-tip {
+  display: none;
+  position: absolute;
+  padding: .15rem .45rem;
+  border-radius: 3px;
+  background: rgba(30, 30, 30, .85);
+  color: #fff;
+  font-size: .8rem;
+  pointer-events: none;
+  white-space: nowrap;
+}
+#mv fieldset { margin: .6rem 0; padding: .4rem .8rem .6rem; border: 1px solid #ddd; border-radius: 4px; }
+#mv legend { padding: 0 .3rem; font-weight: bold; }
+#mv fieldset p, #mv .mv-cube p { margin: .3rem 0; text-align: left; hyphens: none; -webkit-hyphens: none; }
+#mv label { margin-right: .8rem; white-space: nowrap; }
+#mv input[type=number] { width: 4.5rem; }
+#mv input[type=color] { width: 2rem; height: 1.4rem; padding: 0; border: 1px solid #bbb; vertical-align: middle; }
+.mv-elements label, .mv-frags label { display: inline-block; margin: .15rem .9rem .15rem 0; }
+.mv-frags label { white-space: normal; }
+.mv-measure { font-family: Menlo, Consolas, monospace; font-size: .9rem; }
+.mv-table { border-collapse: collapse; margin: .4rem 0; font-size: .9rem; }
+.mv-table th, .mv-table td { padding: .15rem .6rem; border-bottom: 1px solid #e3e3e3; text-align: left; }
+.mv-cube { margin: .4rem 0; padding: .3rem .6rem; border-left: 3px solid var(--accent); background: #fafafa; }
+#mv button.mv-small { font-size: .8rem; padding: .05rem .45rem; }

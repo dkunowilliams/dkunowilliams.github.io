@@ -6,7 +6,7 @@ description: Tools of Derek Kuno-Williams.
 
 <p class="lede">Software and utilities I have built.</p>
 
-## Data plotting tools
+## Data plotting and visualization tools
 
 <p class="note">Each tool runs in your browser and your files never leave your computer. Select a tool to open it, then choose files or drag them onto the tool.</p>
 
@@ -33,6 +33,11 @@ description: Tools of Derek Kuno-Williams.
 <details class="disclosure tool" id="tool-mossbauer">
   <summary><span class="role">Mössbauer spectra fitting</span><span class="org">Fit ⁵⁷Fe Mössbauer spectra as sums of Lorentzian or Voigt quadrupole doublets, with automatic starting values, a choice of eight optimizers and an animated fit.</span></summary>
   {% include mossfit.html %}
+</details>
+
+<details class="disclosure tool" id="tool-structure">
+  <summary><span class="role">Crystal structure and orbital viewer</span><span class="org">View .cif and .xyz structures in 3D as ball-and-stick, space-filling or ORTEP thermal ellipsoids, measure bond lengths, angles and torsions, add orbitals and densities from ORCA cube files, and save PNG, TIFF, SVG or GLB.</span></summary>
+  {% include molview.html %}
 </details>
 
 </div>

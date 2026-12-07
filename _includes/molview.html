@@ -1,0 +1,109 @@
+<div id="mv">
+  <p>Open a crystal structure (<code>.cif</code>, or SHELX <code>.res</code> / <code>.ins</code>) or coordinates (<code>.xyz</code>). Volumetric data from <code>orca_plot</code> (<code>.cube</code>, <code>.cub</code>) can be added on top as isosurfaces. Files stay on your computer.</p>
+  <p><input type="file" id="mv-files" data-drop accept=".cif,.res,.ins,.xyz,.cube,.cub" multiple aria-label="Structure and cube files">
+     <button type="button" class="tool-reset" data-reset-tool="mv" data-tool-name="structure viewer">Reset tool</button></p>
+  <p id="mv-status" class="note" role="status">Ready. Choose a file.</p>
+
+  <div class="mv-view" id="mv-view"><div class="mv-tip" id="mv-tip"></div></div>
+  <p class="note">Drag to rotate, Shift-drag to spin in the plane of the screen, scroll to zoom, right-drag (or two fingers) to move. Click atoms to select them; 2, 3 or 4 selected atoms are measured below.</p>
+
+  <fieldset class="mv-box">
+    <legend>Display</legend>
+    <p><label>Style
+      <select id="mv-style">
+        <option value="ball">Ball and stick</option>
+        <option value="stick">Sticks</option>
+        <option value="space">Space filling</option>
+        <option value="ortep">ORTEP, shaded ellipsoids</option>
+        <option value="classic">ORTEP, classic (principal ellipses and octant)</option>
+      </select></label>
+      <label>Ellipsoid probability
+      <select id="mv-prob">
+        <option value="1.1932">30 %</option>
+        <option value="1.5382" selected>50 %</option>
+        <option value="1.9144">70 %</option>
+        <option value="2.5003">90 %</option>
+      </select></label></p>
+    <p><label>Atom size <input type="range" id="mv-atom-scale" min="0.4" max="2" step="0.05" value="1"></label>
+       <label>Bond radius (Å) <input type="number" id="mv-bond-r" min="0.01" max="0.5" step="0.01" value="0.08" style="width:5rem"></label>
+       <label>H radius in ORTEP (Å) <input type="number" id="mv-h-r" min="0.03" max="0.5" step="0.01" value="0.13" style="width:5rem"></label></p>
+    <p><label>Bond colors
+      <select id="mv-bond-mode">
+        <option value="auto">Automatic (by atom; one color for ORTEP)</option>
+        <option value="split">By atom</option>
+        <option value="single">One color</option>
+      </select></label>
+      <input type="color" id="mv-bond-color" value="#333333" aria-label="Bond color">
+      <label>Bond tolerance (Å) <input type="number" id="mv-tol" min="0" max="1.5" step="0.05" value="0.45" style="width:5rem"></label></p>
+    <p><label>Labels
+      <select id="mv-labels">
+        <option value="none">None</option>
+        <option value="hetero" selected>Atoms other than C and H</option>
+        <option value="noH">All except H</option>
+        <option value="all">All</option>
+      </select></label>
+      <label>Label size (Å) <input type="number" id="mv-label-size" min="0.1" max="2" step="0.05" value="0.45" style="width:5rem"></label>
+      <input type="color" id="mv-label-color" value="#000000" aria-label="Label color">
+      <label><input type="checkbox" id="mv-label-sym"> Label symmetry-generated atoms</label></p>
+    <p><label><input type="checkbox" id="mv-show-h" checked> Show H atoms</label>
+       <label><input type="checkbox" id="mv-grow" checked> Complete molecules by symmetry (CIF, RES)</label>
+       <label>Background <input type="color" id="mv-bg" value="#ffffff"></label></p>
+    <p><button type="button" id="mv-fit">Reset view</button>
+       <span id="mv-axes" hidden>View along <button type="button" data-axis="0">a</button> <button type="button" data-axis="1">b</button> <button type="button" data-axis="2">c</button></span></p>
+  </fieldset>
+
+  <fieldset class="mv-box">
+    <legend>Atoms and fragments</legend>
+    <p class="note">Element colors (change one to recolor every atom of that element):</p>
+    <div id="mv-elements" class="mv-elements"></div>
+    <p class="note">Fragments (untick to hide):</p>
+    <div id="mv-frags" class="mv-frags"></div>
+    <p><span id="mv-sel-info" class="note">No atoms selected.</span></p>
+    <p><button type="button" id="mv-hide-sel">Hide selected</button>
+       <button type="button" id="mv-only-sel">Show only selected</button>
+       <button type="button" id="mv-hide-frag">Hide their fragments</button>
+       <button type="button" id="mv-only-frag">Show only their fragments</button>
+       <button type="button" id="mv-show-all">Show all atoms</button>
+       <button type="button" id="mv-clear-sel">Clear selection</button></p>
+    <p><label>Color for selected atoms <input type="color" id="mv-sel-color" value="#c4520a"></label>
+       <button type="button" id="mv-color-sel">Apply</button>
+       <button type="button" id="mv-reset-colors">Reset all colors</button></p>
+  </fieldset>
+
+  <fieldset class="mv-box">
+    <legend>Measurements</legend>
+    <p id="mv-measure" class="mv-measure">Select 2 atoms for a distance, 3 for an angle, 4 for a torsion angle (in the order clicked).</p>
+    <p><button type="button" id="mv-keep">Keep this measurement</button>
+       <label><input type="checkbox" id="mv-show-meas" checked> Show kept measurements in the structure</label></p>
+    <table class="mv-table" id="mv-meas-table" hidden>
+      <thead><tr><th>Type</th><th>Atoms</th><th>Value</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p><button type="button" id="mv-meas-csv">Save measurements (CSV)</button></p>
+  </fieldset>
+
+  <fieldset class="mv-box">
+    <legend>Isosurfaces from cube files</legend>
+    <p class="note">Add <code>.cube</code> files from <code>orca_plot</code> (orbitals, densities, spin densities). They line up with the structure when it comes from the same calculation (the <code>.xyz</code> ORCA wrote); a cube on its own shows its own atoms.</p>
+    <div id="mv-cubes"></div>
+  </fieldset>
+
+  <fieldset class="mv-box">
+    <legend>Save the image</legend>
+    <p><label>Width (pixels) <input type="number" id="mv-width" min="200" max="8000" step="100" value="2400" style="width:6rem"></label>
+       <label>Resolution (dpi) <input type="number" id="mv-dpi" min="72" max="2400" step="1" value="600" style="width:5rem"></label>
+       <label><input type="checkbox" id="mv-transparent"> Transparent background</label></p>
+    <p><button type="button" id="mv-png">Save PNG</button>
+       <button type="button" id="mv-tiff">Save TIFF</button>
+       <button type="button" id="mv-svg">Save SVG</button>
+       <button type="button" id="mv-glb">Save 3D model (GLB)</button></p>
+    <p class="note">PNG and TIFF are rendered at the width given, with the same view and proportions as the viewer. SVG is a vector drawing of the atoms, bonds, labels and surfaces (surfaces are drawn opaque). GLB is a 3D model for PowerPoint, Blender or other 3D viewers. Selection highlights are left out of all of them.</p>
+  </fieldset>
+</div>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="{{ '/public/js/molview.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
