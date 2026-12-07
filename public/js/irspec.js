@@ -300,7 +300,7 @@
       traces.push({
         x: xs, y: ys, yaxis: axis, mode: "lines", connectgaps: false,
         name: wrapLegend(s.label.trim() ? texToHtml(s.label) : escapeHtml(s.name), legendChars()),
-        line: { color: s.color, width: 3 },
+        line: { color: s.color, width: s.width || 3 },
         hovertemplate: "%{x:.1f} cm⁻¹<br>%{y:.4g}<extra></extra>",
       });
       let note;
@@ -334,7 +334,7 @@
     } else if (!anyConv) {
       traces.forEach(t => { t.yaxis = "y"; });
     }
-    Plotly.react(plot, traces, layout, { responsive: true, displaylogo: false });
+    window.FigureExport.react(plot, traces, layout, { responsive: true, displaylogo: false });
   }
 
   // ---- File list
@@ -391,7 +391,8 @@
 
         s.noteEl = document.createElement("div");
         s.noteEl.className = "note";
-        row.append(legend, pick, kindLabel, s.noteEl);
+        const widthBox = window.FigureExport.sizeInput(s.width || 3, v => { s.width = v; draw(); }, "Line width ", "Line width of " + s.name);
+        row.append(legend, pick, widthBox, kindLabel, s.noteEl);
         box.append(row);
       });
       list.append(box);

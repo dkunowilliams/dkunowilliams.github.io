@@ -27,7 +27,7 @@ async function init(config) {
   const root = "/home/pyodide/mossweb";
   pyodide.FS.mkdirTree(root + "/mossfit");
   for (const [served, target] of config.files) { // [name on the website, name in Python]
-    const response = await fetch(config.base + served);
+    const response = await fetch(config.base + served + (config.version ? "?v=" + config.version : "")); // the version keeps browsers from using old copies
     if (!response.ok) throw new Error("Could not load " + served + " (" + response.status + ")");
     pyodide.FS.writeFile(root + "/" + target, await response.text());
   }

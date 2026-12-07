@@ -204,7 +204,7 @@
       traces.push({
         x: xs, y: ys, yaxis: axis, mode: "lines", connectgaps: false,
         name: wrapLegend(s.label.trim() ? texToHtml(s.label) : s.name.replace(/&/g, "&amp;").replace(/</g, "&lt;"), legendChars()),
-        line: { color: s.color, width: 3 },
+        line: { color: s.color, width: s.width || 3 },
         hovertemplate: "%{x:.1f} nm<br>%{y:.4g}<extra></extra>",
       });
       s.noteEl.textContent = (factor === null ? "Plotted in a.u." : "Plotted as ε (path length " + (positive(s.pathInput) || 1) + " cm" + (positive(s.pathInput) ? "" : ", assumed") + ").") +
@@ -234,7 +234,7 @@
       // all a.u.: traces were assigned to y2, so move them to the single left axis
       traces.forEach(t => { t.yaxis = "y"; });
     }
-    Plotly.react(plot, traces, layout, { responsive: true, displaylogo: false });
+    window.FigureExport.react(plot, traces, layout, { responsive: true, displaylogo: false });
   }
 
 
@@ -319,17 +319,17 @@
         let middleShown = false;
         lines.filter(l => !l.first && !l.last && (l.number - skipStart) % every === 0).forEach(l => {
           traces.push({ x: l.xs, y: l.ys, mode: "lines", connectgaps: false, name: "Intermediate spectra", showlegend: !middleShown, legendgroup: "mid", legendrank: 2,
-                        line: { color: kinColor("mid"), width: 0.8 }, hovertemplate: "%{x:.1f} nm<br>%{y:.4g}<extra>spectrum " + l.number + "</extra>" });
+                        line: { color: kinColor("mid"), width: window.FigureExport.sizeOf("uv-kin-width-mid", 0.8) }, hovertemplate: "%{x:.1f} nm<br>%{y:.4g}<extra>spectrum " + l.number + "</extra>" });
           middleShown = true;
         });
         lines.filter(l => l.first || l.last).forEach(l => {
           traces.push({ x: l.xs, y: l.ys, mode: "lines", connectgaps: false, name: "Spectrum " + l.number, legendrank: l.first ? 1 : 3,
-                        line: { color: kinColor(l.first ? "first" : "last"), width: 3 }, hovertemplate: "%{x:.1f} nm<br>%{y:.4g}<extra>spectrum " + l.number + "</extra>" });
+                        line: { color: kinColor(l.first ? "first" : "last"), width: window.FigureExport.sizeOf("uv-kin-width-ends", 3) }, hovertemplate: "%{x:.1f} nm<br>%{y:.4g}<extra>spectrum " + l.number + "</extra>" });
         });
         const allX = used.flatMap(s => s.x);
         const xLo = lo !== null ? lo : Math.min(...allX), xHi = hi !== null ? hi : Math.max(...allX);
         const pad = (yr[1] - yr[0]) * 0.04 || 0.1;
-        Plotly.react(plot, traces, {
+        window.FigureExport.react(plot, traces, {
           xaxis: Object.assign({ title: { text: "Wavelength / nm", font: { size: 18 } }, range: [xLo, xHi] }, noTopRight),
           yaxis: Object.assign({ title: { text: factor === null ? "Absorbance" : "<i>ε</i> / M<sup>−1</sup> cm<sup>−1</sup>", font: { size: 18 } },
                                  range: [yLo !== null ? yLo : yr[0] - pad, yHi !== null ? yHi : yr[1] + pad], exponentformat: "power" }, noTopRight),
@@ -410,11 +410,11 @@
 
       layout["xaxis" + sfx] = Object.assign({ domain: [0, 1], anchor: "y" + sfx, range: xr, title: { text: "Time / " + unit, font: { size: 18 } } }, noTopRight);
       layout["yaxis" + sfx] = Object.assign({ domain: [top - h, top], anchor: "x" + sfx, title: { text: m.ylabel, font: { size: 18 } }, exponentformat: "power", range: yr }, noTopRight);
-      if (outside.length) data.push({ x: outside.map(p => p.t), y: outside.map(p => p.y), xaxis: "x" + sfx, yaxis: "y" + sfx, mode: "markers", marker: { symbol: "x", color: "#bdbdbd", size: 8 },
+      if (outside.length) data.push({ x: outside.map(p => p.t), y: outside.map(p => p.y), xaxis: "x" + sfx, yaxis: "y" + sfx, mode: "markers", marker: { symbol: "x", color: "#bdbdbd", size: window.FigureExport.sizeOf("uv-kin-size-points", 8) },
                                       hovertemplate: "t = %{x:.4g} " + unit + "<br>%{y:.4g}<extra>outside fit range</extra>" });
-      data.push({ x: inside.map(p => p.t), y: inside.map(p => p.y), xaxis: "x" + sfx, yaxis: "y" + sfx, mode: "markers", marker: { symbol: "x", color: kinColor("points"), size: 8 },
+      data.push({ x: inside.map(p => p.t), y: inside.map(p => p.y), xaxis: "x" + sfx, yaxis: "y" + sfx, mode: "markers", marker: { symbol: "x", color: kinColor("points"), size: window.FigureExport.sizeOf("uv-kin-size-points", 8) },
                   hovertemplate: "t = %{x:.4g} " + unit + "<br>%{y:.4g}<extra></extra>" });
-      if (segment) data.push({ x: [segment[0][0], segment[1][0]], y: [segment[0][1], segment[1][1]], xaxis: "x" + sfx, yaxis: "y" + sfx, mode: "lines", line: { color: kinColor("fit"), width: 1.8 }, hoverinfo: "skip" });
+      if (segment) data.push({ x: [segment[0][0], segment[1][0]], y: [segment[0][1], segment[1][1]], xaxis: "x" + sfx, yaxis: "y" + sfx, mode: "lines", line: { color: kinColor("fit"), width: window.FigureExport.sizeOf("uv-kin-width-fit", 1.8) }, hoverinfo: "skip" });
 
       layout.annotations.push({ xref: "paper", yref: "paper", x: 0, y: top + 6 / plotH, xanchor: "left", yanchor: "bottom", showarrow: false, font: { size: 16 },
                                 text: "<b>" + m.title + "</b>" + (m.fit && m.fitRange ? "   <span style='font-size:13px'>(fit " + +m.fitRange[0].toPrecision(4) + "–" + +m.fitRange[1].toPrecision(4) + " " + unit + ", " + m.fit.n + " points)</span>" : "") });
@@ -479,7 +479,7 @@
     const tAll = pts.map(p => p.t), tMin = Math.min(...tAll), tMax = Math.max(...tAll);
     fitState = { models, unit, tMin, tMax };
     const fig = buildFitFigure(fitsPlot.clientWidth || 900);
-    Plotly.react(fitsPlot, fig.data, fig.layout, { responsive: true, displaylogo: false });
+    window.FigureExport.react(fitsPlot, fig.data, fig.layout, { responsive: true, displaylogo: false });
 
     info.push("Time/Abs: " + pts.length + " points, " + +tMin.toPrecision(5) + " to " + +tMax.toPrecision(5) + " " + unit + (zero ? " (after subtracting " + zero + ")" : "") + ".");
     if (rejected !== null) info.push("The A∞ you entered (" + rejected + ") lies inside the measured range (" + +aLow.toPrecision(4) + " to " + +aHigh.toPrecision(4) + "), where the first and second order fits cannot work, so it was ignored.");
@@ -572,7 +572,8 @@
         path.append(s.pathInput);
 
         const pick = window.FigureExport.colorInput(s.color, c => { s.color = c; row.style.borderLeftColor = c; nameText.style.color = c; draw(); }, "Color ", "Color of " + s.name);
-        row.append(legend, pick, conc, path, s.noteEl);
+        const widthBox = window.FigureExport.sizeInput(s.width || 3, v => { s.width = v; draw(); }, "Line width ", "Line width of " + s.name);
+        row.append(legend, pick, widthBox, conc, path, s.noteEl);
         box.append(row);
       });
       list.append(box);
@@ -625,7 +626,7 @@
   kinUnit.addEventListener("change", draw);
   kinLegend.addEventListener("change", draw);
   let colorQueued = false; // redraw at most every 30 ms while a color is picked
-  document.querySelectorAll("#uv-kin-panel input[type=color]").forEach(el => el.addEventListener("input", () => {
+  document.querySelectorAll("#uv-kin-panel input[type=color], #uv-kin-panel label.trace-size input").forEach(el => el.addEventListener("input", () => {
     if (colorQueued) return;
     colorQueued = true;
     setTimeout(() => { colorQueued = false; draw(); }, 30);

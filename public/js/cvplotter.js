@@ -322,7 +322,7 @@
       traces.push({
         x: pts.map(p => p.x), y: pts.map(p => p.y), mode: "markers", type: "scatter", name: styles[kind].title,
         text: pts.map(p => p.name + (p.n > 1 ? " (mean of " + p.n + " segments)" : "")), hovertemplate: "%{text}<br>%{x:.4g}, %{y:.4g}<extra></extra>",
-        marker: { symbol: styles[kind].symbol, size: 10, color: srColor.value || "#1f5fa8", line: { color: "#222", width: 1 } },
+        marker: { symbol: styles[kind].symbol, size: window.FigureExport.sizeOf("cv-sr-size", 10), color: srColor.value || "#1f5fa8", line: { color: "#222", width: 1 } },
         error_y: { type: "data", array: pts.map(p => p.sd), visible: pts.some(p => p.n > 1), color: "#555" },
       });
       const fit = fitLine(pts.map(p => p.x), pts.map(p => p.y));
@@ -337,7 +337,7 @@
     srText.textContent = notes.concat(lines).join("  ");
     if (!traces.length) { Plotly.purge(srPlot); if (!notes.length) srText.textContent = "Select segments and enter scan rates to plot peak current against the square root of the scan rate."; return; }
     const axis = { showline: true, mirror: true, ticks: "outside", zeroline: true, zerolinecolor: "#ccc", showgrid: false, linecolor: "#222", tickfont: { size: 14 } };
-    Plotly.react(srPlot, traces, {
+    window.FigureExport.react(srPlot, traces, {
       xaxis: Object.assign({ title: { text: "<i>ν</i><sup>1/2</sup> / (V s<sup>−1</sup>)<sup>1/2</sup>", font: { size: 16 } }, rangemode: "tozero" }, axis),
       yaxis: Object.assign({ title: { text: "<i>i</i><sub>p</sub> / " + UNIT_NAMES[unit.value], font: { size: 16 } } }, axis),
       margin: { l: 80, r: 20, t: 30, b: 70 }, paper_bgcolor: "#fff", plot_bgcolor: "#fff",
@@ -372,7 +372,7 @@
           { x: v.t, y: y(v.background), name: wrapLegend("Background (capacitive" + (entry.result.electrolysis ? " + electrolysis" : "") + ")", legendChars()), mode: "lines", line: { color: "#777", width: 2.5, dash: "dot" } },
         ];
         v.components.forEach((comp, k) => traces.push({ x: v.t, y: y(comp), name: "Peak " + (k + 1), mode: "lines", line: { color: COLORS[(file.colorIndex + k + 1) % COLORS.length], width: 2.5, dash: "dash" } }));
-        Plotly.react(div, traces, {
+        window.FigureExport.react(div, traces, {
           title: { text: label.replace(/&/g, "&amp;").replace(/</g, "&lt;") + (entry.result.electrolysis ? " (with background electrolysis)" : ""), font: { size: 14 } },
           xaxis: Object.assign({ title: { text: "<i>t</i> / s", font: { size: 15 } } }, axis),
           yaxis: Object.assign({ title: { text: "<i>e</i> / " + UNIT_NAMES[unit.value] + " s<sup>−1/2</sup>", font: { size: 15 } } }, axis),
@@ -407,7 +407,7 @@
           name: wrapLegend(file.label.trim() ? texToHtml(file.label) : file.name.replace(/&/g, "&amp;").replace(/</g, "&lt;"), legendChars()),
           legendgroup: "file" + f,
           showlegend: first,
-          line: { color: file.color, width: 3 },
+          line: { color: file.color, width: file.width || 3 },
         });
         first = false;
         if (analysing) {
@@ -434,7 +434,7 @@
     drawSemiderivative();
     if (needFit) scheduleFits();
     if (!traces.length) { Plotly.purge(plot); return; }
-    Plotly.react(plot, traces, layout(), { responsive: true, displaylogo: false });
+    window.FigureExport.react(plot, traces, layout(), { responsive: true, displaylogo: false });
   }
 
   function renderList() {
@@ -477,7 +477,8 @@
       nameInput.addEventListener("input", () => { file.label = nameInput.value; draw(); });
       nameLabel.append(nameInput);
       const pick = window.FigureExport.colorInput(file.color, c => { file.color = c; title.style.color = c; info.style.borderLeftColor = c; draw(); }, "Color ", "Color of " + file.name);
-      box.append(document.createElement("br"), nameLabel, pick, document.createElement("br"));
+      const widthBox = window.FigureExport.sizeInput(file.width || 3, v => { file.width = v; draw(); }, "Line width ", "Line width of " + file.name);
+      box.append(document.createElement("br"), nameLabel, pick, widthBox, document.createElement("br"));
 
       if (srToggle.checked) {
         const rateLabel = document.createElement("label");
@@ -582,11 +583,11 @@
   });
   blToggle.addEventListener("change", () => { updatePanels(); draw(); });
   let srColorQueued = false; // redraw at most every 30 ms while the color is picked
-  srColor.addEventListener("input", () => {
+  [srColor, document.getElementById("cv-sr-size")].forEach(el => el.addEventListener("input", () => {
     if (srColorQueued) return;
     srColorQueued = true;
     setTimeout(() => { srColorQueued = false; draw(); }, 30);
-  });
+  }));
   sdToggle.addEventListener("change", () => { updatePanels(); draw(); });
   updatePanels();
 

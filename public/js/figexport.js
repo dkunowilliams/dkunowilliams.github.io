@@ -8,13 +8,18 @@
  *   FigureExport.savePlot(target, format, name, aspect)
  *       target: a Plotly graph div or a figure { data, layout } laid out for a 900 px wide export;
  *       aspect: the tool's own height / width, used when no height is set.
+ *   FigureExport.react(div, data, layout, config)  -> Plotly.react with the shared line width and marker size applied;
+ *       the plot is redrawn when those settings change
+ *   FigureExport.styleData(data)                  -> a copy of the traces with the line width and marker size applied
+ *   FigureExport.prepareFigure(target, aspect)    -> { fig, s, options }: the figure as savePlot lays it out
+ *   FigureExport.colorInput(...), FigureExport.sizeInput(...): the color picker and size box of a trace
  *   FigureExport.addDpi(pngBytes, dpi), FigureExport.download(blob, name)
  */
 (function () {
   'use strict';
 
   var KEY = 'figureExport';
-  var DEFAULTS = { unit: 'in', width: 6, height: '', dpi: 600, font: 'Arial', fontPt: 7 };
+  var DEFAULTS = { unit: 'in', width: 6, height: '', dpi: 600, font: 'Arial', fontPt: 7, lineScale: 1, markerScale: 1 };
   var BASE_PX = 900;   // the width the tools lay their plots out for
   var BASE_FONT = 14;  // the tools' tick label size (px) at that width: the "base" font size
 
@@ -27,13 +32,54 @@
     var s = stored();
     var toIn = s.unit === 'cm' ? 1 / 2.54 : 1;
     var w = parseFloat(s.width), h = parseFloat(s.height), dpi = parseFloat(s.dpi), pt = parseFloat(s.fontPt);
+    var ls = parseFloat(s.lineScale), ms = parseFloat(s.markerScale);
     return {
       widthIn: w > 0 ? w * toIn : 6,
       heightIn: h > 0 ? h * toIn : null,
       dpi: dpi >= 50 && dpi <= 2400 ? dpi : 600,
       font: s.font || 'Arial',
       fontPt: pt > 0 ? pt : 7,
+      lineScale: ls >= 0.1 && ls <= 10 ? ls : 1,
+      markerScale: ms >= 0.1 && ms <= 10 ? ms : 1,
     };
+  }
+
+  // ---- line width and marker size, on screen and in saved figures
+  // Each trace's own widths and sizes (Plotly's defaults when it sets none) are multiplied by the shared factors.
+  function styleData(data, s) {
+    s = s || settings();
+    var L = s.lineScale, M = s.markerScale;
+    if (!Array.isArray(data) || (L === 1 && M === 1)) return data;
+    return data.map(function (trace) {
+      var t = Object.assign({}, trace);
+      var mode = typeof t.mode === 'string' ? t.mode : '';
+      if (t.line || mode.indexOf('lines') >= 0) {
+        t.line = Object.assign({}, t.line);
+        t.line.width = (typeof t.line.width === 'number' ? t.line.width : 2) * L;
+      }
+      if (t.marker || mode.indexOf('markers') >= 0) {
+        t.marker = Object.assign({}, t.marker);
+        var size = t.marker.size === undefined ? 6 : t.marker.size;
+        t.marker.size = Array.isArray(size) ? size.map(function (x) { return x * M; }) : size * M;
+      }
+      ['error_x', 'error_y'].forEach(function (e) {
+        if (t[e] && t[e].visible !== false) { t[e] = Object.assign({}, t[e]); t[e].thickness = (typeof t[e].thickness === 'number' ? t[e].thickness : 2) * L; }
+      });
+      return t;
+    });
+  }
+  var drawn = new Set(); // plots drawn through react(), redrawn when the factors change
+  function react(div, data, layout, config) {
+    div._figSource = { data: data, layout: layout, config: config };
+    drawn.add(div);
+    return window.Plotly.react(div, styleData(data), layout, config);
+  }
+  function redrawAll() {
+    drawn.forEach(function (div) {
+      if (!div.isConnected || !div._figSource || !div.data) { drawn.delete(div); return; }
+      var src = div._figSource;
+      window.Plotly.react(div, styleData(src.data), src.layout, src.config);
+    });
   }
 
   // ---- PNG resolution (pHYs chunk) and downloads
@@ -90,6 +136,8 @@
     var s = settings();
     var heightIn = s.heightIn || s.widthIn * (aspect || 2 / 3);
     var fig = copyFigure(target);
+    // a plot on the page already has the line width and marker size; a figure built for saving does not
+    if (!target._figSource && !(target instanceof Element)) fig.data = styleData(fig.data, s);
     var layout = fig.layout;
     var pxPerPt = BASE_PX / (s.widthIn * 72);
     var k = s.fontPt * pxPerPt / BASE_FONT;
@@ -129,14 +177,16 @@
     var box = document.getElementById('fig-settings');
     if (!box) return;
     var s = stored();
-    var fields = { unit: 'fig-unit', width: 'fig-width', height: 'fig-height', dpi: 'fig-dpi', font: 'fig-font', fontPt: 'fig-font-size' };
+    var fields = { unit: 'fig-unit', width: 'fig-width', height: 'fig-height', dpi: 'fig-dpi', font: 'fig-font', fontPt: 'fig-font-size',
+                   lineScale: 'fig-line', markerScale: 'fig-marker' };
     var summary = document.getElementById('fig-summary');
     function describe() {
       var v = settings();
       var w = v.widthIn, h = v.heightIn;
       if (summary) summary.textContent = 'Saved figures: ' + (s.unit === 'cm' ? (w * 2.54).toFixed(1) + ' cm' : w.toFixed(2).replace(/\.?0+$/, '') + ' in') + ' wide, ' +
         (h ? (s.unit === 'cm' ? (h * 2.54).toFixed(1) + ' cm' : h.toFixed(2).replace(/\.?0+$/, '') + ' in') + ' high' : 'height in each tool\'s own proportions') +
-        ', ' + v.dpi + ' dpi (' + Math.round(w * v.dpi) + ' pixels wide), ' + v.fontPt + ' pt ' + v.font + '.';
+        ', ' + v.dpi + ' dpi (' + Math.round(w * v.dpi) + ' pixels wide), ' + v.fontPt + ' pt ' + v.font +
+        (v.lineScale !== 1 || v.markerScale !== 1 ? '; lines ' + Math.round(v.lineScale * 100) + ' %, markers ' + Math.round(v.markerScale * 100) + ' %' : '') + '.';
     }
     Object.keys(fields).forEach(function (key) {
       var el = document.getElementById(fields[key]);
@@ -153,6 +203,7 @@
         s[key] = el.value;
         save(s);
         describe();
+        if (key === 'lineScale' || key === 'markerScale') redrawAll();
       });
     });
     var reset = document.getElementById('fig-reset');
@@ -161,6 +212,7 @@
       save(s);
       Object.keys(fields).forEach(function (key) { var el = document.getElementById(fields[key]); if (el) el.value = s[key]; });
       describe();
+      redrawAll();
     });
     describe();
   }
@@ -185,6 +237,36 @@
     return label;
   }
 
-  window.FigureExport = { settings: settings, savePlot: savePlot, addDpi: addDpi, download: download, colorInput: colorInput };
+  // A small number box for a trace's line width or marker size: <label class="trace-size">Width <input type="number"></label>.
+  // onChange(value) runs with a positive number; these are the trace's own sizes (the shared factors still apply on top).
+  function sizeInput(value, onChange, text, title, opts) {
+    opts = opts || {};
+    var label = document.createElement('label');
+    label.className = 'trace-size';
+    var input = document.createElement('input');
+    input.type = 'number';
+    input.min = String(opts.min || 0.25); input.max = String(opts.max || 30); input.step = String(opts.step || 0.5);
+    input.value = String(value);
+    if (title) input.setAttribute('aria-label', title);
+    var queued = false;
+    input.addEventListener('input', function () {
+      var v = parseFloat(input.value);
+      if (!(v > 0) || queued) return;
+      queued = true;
+      setTimeout(function () { queued = false; var x = parseFloat(input.value); if (x > 0) onChange(x); }, 30);
+    });
+    label.append(text, input);
+    label.input = input;
+    return label;
+  }
+  /** The positive number in the box with this id, or the fallback. */
+  function sizeOf(id, fallback) {
+    var el = document.getElementById(id);
+    var v = el ? parseFloat(el.value) : NaN;
+    return v > 0 ? v : fallback;
+  }
+
+  window.FigureExport = { settings: settings, savePlot: savePlot, addDpi: addDpi, download: download, colorInput: colorInput, sizeInput: sizeInput, sizeOf: sizeOf,
+                          react: react, styleData: styleData, prepareFigure: prepare };
   bindPanel();
 })();

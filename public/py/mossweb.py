@@ -146,13 +146,15 @@ def _curves(model, spec, vals=None):
     v = spec.velocity
     vf = np.linspace(float(v.min()), float(v.max()), max(N_FINE, v.size))
     total_f, comps_f, base_f = model.evaluate(vf, vals)
-    total, _, _ = model.evaluate(v, vals)
+    total, _, base = model.evaluate(v, vals)
     res = (spec.y - total) / spec.sigma
+    res_pct = 100 * (spec.y - total) / np.where(base != 0, base, 1)
     return {
         "vf": np.round(vf, 5), "total": np.round(total_f, 6), "base": np.round(base_f, 6),
         "doublets": [np.round(base_f - c, 6) for c in comps_f],
         "peak": [float(np.max(c)) if c.size else 0.0 for c in comps_f],
-        "residual": np.round(res, 4),
+        "residual": np.round(res, 4),                # (data - fit) / sigma
+        "residual_pct": np.round(res_pct, 5),        # (data - fit) in % of the baseline
     }
 
 
@@ -214,8 +216,8 @@ def _subsample(n, k):
 def _curves_csv(res):
     s, m = res.spectrum, res.model
     total, comps, base = m.evaluate(s.velocity, res.values)
-    cols = [s.velocity, s.y, s.sigma, total, base] + [base - c for c in comps] + [(s.y - total) / s.sigma]
-    head = ["velocity_mm_s", "data", "sigma", "total_fit", "baseline"] + [f"doublet_{k}" for k in range(1, m.n + 1)] + ["norm_residual"]
+    cols = [s.velocity, s.y, s.sigma, total, base] + [base - c for c in comps] + [(s.y - total) / s.sigma, 100 * (s.y - total) / np.where(base != 0, base, 1)]
+    head = ["velocity_mm_s", "data", "sigma", "total_fit", "baseline"] + [f"doublet_{k}" for k in range(1, m.n + 1)] + ["norm_residual", "residual_percent"]
     rows = [",".join(head)] + [",".join("%.8g" % c[i] for c in cols) for i in range(s.n)]
     return "\n".join(rows) + "\n"
 

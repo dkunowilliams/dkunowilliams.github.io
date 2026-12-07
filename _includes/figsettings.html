@@ -1,5 +1,5 @@
 <details class="disclosure fig-settings" id="fig-settings">
-  <summary><span class="role">Figure export settings</span><span class="org">One size, resolution and font for the images saved by every tool, so figures from different tools match in a paper.</span></summary>
+  <summary><span class="role">Figure settings</span><span class="org">One size, resolution, font, line width and marker size for every tool, so figures from different tools match in a paper.</span></summary>
   <div class="fig-settings-body">
     <p><label>Units <select id="fig-unit"><option value="in">inches</option><option value="cm">cm</option></select></label>
        <label>Width <input type="number" id="fig-width" min="0.5" max="40" step="0.1"></label>
@@ -9,8 +9,11 @@
          <option>Arial</option><option>Helvetica</option><option>Times New Roman</option><option>Calibri</option>
          <option>Cambria</option><option>Georgia</option><option>Verdana</option></select></label>
        <label>Base font size (pt) <input type="number" id="fig-font-size" min="4" max="24" step="0.5"></label>
+</p>
+    <p><label>Line width <input type="number" id="fig-line" min="0.25" max="5" step="0.25"> ×</label>
+       <label>Marker size <input type="number" id="fig-marker" min="0.25" max="5" step="0.25"> ×</label>
        <button type="button" id="fig-reset">Defaults</button></p>
     <p class="note" id="fig-summary"></p>
-    <p class="note">Leave the height empty to keep each plot's own proportions. The base font size is the size of the tick labels; axis titles and legends keep their sizes relative to it. Journals usually ask for 3.25–3.5 in (8.3–8.9 cm) for one column and about 7 in (17.8 cm) for two, with text of at least 6–7 pt. The structure viewer uses the size, resolution and font family; its label size is set in the viewer. The settings are kept in this browser.</p>
+    <p class="note">Leave the height empty to keep each plot's own proportions. The base font size is the size of the tick labels; axis titles and legends keep their sizes relative to it. Journals usually ask for 3.25–3.5 in (8.3–8.9 cm) for one column and about 7 in (17.8 cm) for two, with text of at least 6–7 pt. Line width and marker size multiply each tool's own widths and sizes (1 = as drawn), on screen and in the saved images. The structure viewer uses the size, resolution and font family; its label size, bond and atom sizes are set in the viewer. The settings are kept in this browser.</p>
   </div>
 </details>

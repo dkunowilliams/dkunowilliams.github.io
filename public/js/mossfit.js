@@ -17,14 +17,20 @@
   const clearButton = $("mf-clear"), sigmaBox = $("mf-sigma");
   const guessButton = $("mf-guess"), fitButton = $("mf-fit"), stopButton = $("mf-stop"), compareButton = $("mf-compare");
   const status = $("mf-status"), plot = $("mf-plot"), chiPlot = $("mf-chi-plot"), namesBox = $("mf-names");
+  const gifRow = $("mf-gif-row");
   const replayRow = $("mf-replay-row"), playButton = $("mf-play"), slider = $("mf-slider"), replayInfo = $("mf-replay-info");
   const paramsBox = $("mf-params"), reportPre = $("mf-report"), comparePre = $("mf-compare-out");
   const saveReport = $("mf-save-report"), saveJson = $("mf-save-json"), saveCsv = $("mf-save-csv"), saveParams = $("mf-save-params"), loadParams = $("mf-load-params");
 
   const COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]; // one per doublet, in order
   // colors can be changed with the pickers: data and total fit (in the page), each doublet (next to its name)
-  let doubletColors = [];
+  let doubletColors = [], doubletFills = []; // line and shading color of each doublet (the shading follows the line until set)
   const doubletColor = k => doubletColors[k] || COLORS[k % COLORS.length];
+  const doubletFill = k => doubletFills[k] || doubletColor(k);
+  let doubletWidths = [];
+  const doubletWidth = k => doubletWidths[k] || 3;
+  const sizeOf = (id, fallback) => window.FigureExport.sizeOf(id, fallback);
+  const fillOpacity = () => { const v = parseFloat(($("mf-fill-opacity") || {}).value); return v >= 0 && v <= 100 ? v / 100 : 0.22; };
   const pickedColor = (id, fallback) => { const el = document.getElementById(id); return (el && el.value) || fallback; };
   const LABELS = { delta: "δ (mm/s)", deq: "ΔEQ (mm/s)", wL: "Γ left", wR: "Γ right", ratio: "A_R/A_L", area: "area", base: "baseline", slope: "slope", gammaL: "Γ Lorentz (Voigt)" };
   // [name on the website, name in Python]: Jekyll does not publish files whose names start with "_", so __init__.py is served as init.py
@@ -54,7 +60,7 @@
         if (m.type === "done") { pending.delete(m.id); p.resolve(m.json); } else if (p.onMessage) p.onMessage(m);
       };
       worker.onerror = event => { failAll(new Error(event.message || "The Python worker failed.")); };
-      worker.postMessage({ type: "init", pyodideUrl: root.dataset.pyodide, base: root.dataset.py, files: PY_FILES });
+      worker.postMessage({ type: "init", pyodideUrl: root.dataset.pyodide, base: root.dataset.py, version: root.dataset.v || "", files: PY_FILES });
     }
     self.call = (cmd, payload, onMessage) => {
       start();
@@ -181,9 +187,9 @@
     const traces = [];
     const withErrors = sigmaBox.checked;
     traces.push({ type: "scatter", mode: "markers", x: spec.v, y: spec.y, name: "data", xaxis: "x2", yaxis: "y", legendrank: 1,
-                  marker: { size: 6, color: pickedColor("mf-color-data", "#4d4d4d") },
+                  marker: { size: sizeOf("mf-size-data", 6), color: pickedColor("mf-color-data", "#4d4d4d") },
                   error_y: withErrors ? { type: "data", array: spec.s, visible: true, thickness: 1, width: 0, color: "#b3b3b3" } : { visible: false } });
-    let resLim = 3.5;
+    let resLim = 1;
     const fitShown = showFit && c;
     if (fitShown) {
       traces.push({ type: "scatter", mode: "lines", x: c.vf, y: c.base, xaxis: "x2", yaxis: "y", showlegend: false, hoverinfo: "skip", line: { color: "#9c9c9c", width: 1.5, dash: "dash" } });
@@ -192,12 +198,15 @@
         // the baseline trace right before each doublet is what the doublet's fill reaches down from
         traces.push({ type: "scatter", mode: "lines", x: c.vf, y: c.base, xaxis: "x2", yaxis: "y", showlegend: false, hoverinfo: "skip", line: { width: 0, color } });
         traces.push({ type: "scatter", mode: "lines", x: c.vf, y: curve, xaxis: "x2", yaxis: "y", name: wrapLegend(doubletName(k), 24), legendrank: 3 + k,
-                      fill: "tonexty", fillcolor: rgba(color, 0.22), line: { color, width: 3 }, hoverinfo: "skip" });
+                      fill: "tonexty", fillcolor: rgba(doubletFill(k), fillOpacity()), line: { color, width: doubletWidth(k) }, hoverinfo: "skip" });
       });
-      traces.push({ type: "scatter", mode: "lines", x: c.vf, y: c.total, xaxis: "x2", yaxis: "y", name: "total fit", legendrank: 2, line: { color: pickedColor("mf-color-total", "#191919"), width: 3 }, hoverinfo: "skip" });
-      traces.push({ type: "scatter", mode: "lines+markers", x: spec.v, y: c.residual, xaxis: "x", yaxis: "y2", showlegend: false, hoverinfo: "skip",
-                    marker: { size: 4, color: pickedColor("mf-color-data", "#4d4d4d") }, line: { color: pickedColor("mf-color-data", "#4d4d4d"), width: 1 } });
-      resLim = Math.max(3.5, 1.15 * Math.max(...c.residual.map(Math.abs)));
+      traces.push({ type: "scatter", mode: "lines", x: c.vf, y: c.total, xaxis: "x2", yaxis: "y", name: "total fit", legendrank: 2, line: { color: pickedColor("mf-color-total", "#191919"), width: sizeOf("mf-width-total", 3) }, hoverinfo: "skip" });
+      // residuals in % of the baseline (older cached fitting code sent only (D - T)/sigma: convert those)
+      const resPct = c.residual_pct || c.residual.map((r, i) => 100 * r * spec.s[i]);
+      traces.push({ type: "scatter", mode: "markers", x: spec.v, y: resPct, xaxis: "x", yaxis: "y2", showlegend: false,
+                    hovertemplate: "%{x:.3f} mm/s<br>residual %{y:.3f} %<extra></extra>",
+                    marker: { size: sizeOf("mf-size-res", 4), color: pickedColor("mf-color-data", "#4d4d4d") } });
+      resLim = 1.15 * Math.max(1e-3, ...resPct.map(Math.abs));
     }
     let ymin = Infinity, ymax = -Infinity;
     spec.y.forEach((y, i) => { ymin = Math.min(ymin, y - spec.s[i]); ymax = Math.max(ymax, y + spec.s[i]); });
@@ -219,9 +228,8 @@
       xaxis: Object.assign({}, axisStyle, { anchor: "y2", domain: [0, 1], range: xr, matches: "x2", showticklabels: false }),
       xaxis2: Object.assign({ anchor: "y", domain: [0, 1], range: xr, title: { text: "Velocity / mm s<sup>−1</sup>", font: { size: 18 } } }, axisStyle),
       yaxis: Object.assign({}, axisStyle, { domain: [0, 0.72], range: [ymin - pad, ymax + pad], title: { text: "Relative transmission", font: { size: 18 } }, showticklabels: false, ticks: "" }),
-      yaxis2: Object.assign({ domain: [0.78, 1], range: [-resLim, resLim], title: { text: "(D − T)/σ", font: { size: 18 } } }, axisStyle),
+      yaxis2: Object.assign({ domain: [0.78, 1], range: [-resLim, resLim], nticks: 5, title: { text: "Residual / %", font: { size: 18 } } }, axisStyle),
       shapes: [
-        { type: "rect", xref: "x domain", yref: "y2", x0: 0, x1: 1, y0: -2, y1: 2, fillcolor: "#ededed", line: { width: 0 }, layer: "below" },
         { type: "line", xref: "x domain", yref: "y2", x0: 0, x1: 1, y0: 0, y1: 0, line: { color: "#9c9c9c", width: 1 }, layer: "below" }
       ]
     };
@@ -233,7 +241,7 @@
     if (c !== undefined) curves = c;
     if (typeof Plotly === "undefined") { status.textContent = "The Plotly library did not load. Check your internet connection and the browser console (F12)."; return; }
     const fig = figure(curves);
-    Plotly.react(plot, fig.data, fig.layout, { responsive: true, displaylogo: false });
+    window.FigureExport.react(plot, fig.data, fig.layout, { responsive: true, displaylogo: false });
   }
   function drawChi() {
     if (typeof Plotly === "undefined") return;
@@ -248,7 +256,7 @@
       xaxis: Object.assign({ title: { text: "Function evaluations", font: { size: 18 } }, rangemode: "tozero" }, axisStyle),
       yaxis: Object.assign({ title: { text: "Reduced χ²", font: { size: 18 } }, type: "log" }, axisStyle)
     };
-    Plotly.react(chiPlot, traces, layout, { responsive: true, displaylogo: false });
+    window.FigureExport.react(chiPlot, traces, layout, { responsive: true, displaylogo: false });
   }
 
   let chiQueued = false;
@@ -292,9 +300,16 @@
       input.setAttribute("aria-label", "Name of doublet " + (k + 1));
       input.addEventListener("input", () => { names[k] = input.value; if (spec) draw(); });
       label.append("D" + (k + 1) + " ", input);
-      const pick = window.FigureExport.colorInput(doubletColor(k), c => { doubletColors[k] = c; label.style.borderLeftColor = c; renderParamColors(); if (spec) draw(); }, " ", "Color of doublet " + (k + 1));
-      pick.style.marginLeft = ".3rem";
-      label.append(pick);
+      let fillPick = null;
+      const pick = window.FigureExport.colorInput(doubletColor(k), c => {
+        doubletColors[k] = c; label.style.borderLeftColor = c; renderParamColors();
+        if (!doubletFills[k] && fillPick) fillPick.input.value = c; // the shading follows the line until it is set
+        if (spec) draw();
+      }, " line ", "Line color of doublet " + (k + 1));
+      fillPick = window.FigureExport.colorInput(doubletFill(k), c => { doubletFills[k] = c; if (spec) draw(); }, " shading ", "Shading color of doublet " + (k + 1));
+      const widthBox = window.FigureExport.sizeInput(doubletWidth(k), v => { doubletWidths[k] = v; if (spec) draw(); }, " width ", "Line width of doublet " + (k + 1));
+      pick.style.marginLeft = fillPick.style.marginLeft = widthBox.style.marginLeft = ".3rem";
+      label.append(pick, fillPick, widthBox);
       namesBox.append(label);
     }
   }
@@ -396,7 +411,7 @@
       if (!model || isNewFile) {
         const r = await client.call("newmodel", { cfg: config(), data: dataPayload(), model: isNewFile ? null : model });
         model = r.model; curves = r.curves;
-        result = null; errorsValid = false; frames = []; history = []; replayMark = null; showFit = false; drawChi(); replayRow.style.display = "none"; reportPre.style.display = "none"; comparePre.style.display = "none";
+        result = null; errorsValid = false; frames = []; history = []; replayMark = null; showFit = false; drawChi(); replayRow.style.display = gifRow.style.display = "none"; reportPre.style.display = "none"; comparePre.style.display = "none";
         saveReport.disabled = saveJson.disabled = saveCsv.disabled = true;
       } else {
         curves = (await client.call("curves", { data: dataPayload(), model })).curves;
@@ -485,7 +500,7 @@
       reportPre.textContent = r.report; reportPre.style.display = "block";
       saveReport.disabled = saveJson.disabled = saveCsv.disabled = false;
       slider.max = String(Math.max(0, frames.length - 1)); slider.value = String(frames.length - 1);
-      replayRow.style.display = frames.length > 1 ? "" : "none";
+      replayRow.style.display = gifRow.style.display = frames.length > 1 ? "" : "none";
       replayInfo.textContent = "";
       status.textContent = "Done: reduced χ² = " + fmt(r.chi2_red) + " (" + r.nfev + " evaluations, " + fmt(r.elapsed, 3) + " s). " + (r.stopped ? "Stopped." : r.message);
     } catch (error) {
@@ -509,7 +524,7 @@
       model = r.model; curves = r.curves;
       result = null; errorsValid = false; frames = []; history = []; replayMark = null; lastFrame = null; showFit = false;
       reportPre.style.display = "none"; reportPre.textContent = ""; comparePre.style.display = "none";
-      replayRow.style.display = "none"; saveReport.disabled = saveJson.disabled = saveCsv.disabled = true;
+      replayRow.style.display = gifRow.style.display = "none"; saveReport.disabled = saveJson.disabled = saveCsv.disabled = true;
       renderParams(); draw(); drawChi();
       status.textContent = "Fit removed. The raw data is shown; the parameters are back to their starting values.";
     } catch (error) { status.textContent = "Could not remove the fit: " + error.message; }
@@ -571,6 +586,75 @@
   // changing the speed during a replay carries on from the current step at the new speed
   speedSelect.addEventListener("change", () => { if (playTimer) startReplay(); });
 
+  // ------------------------------------------------------------------ the replay as an animated GIF
+  // Each chosen step is drawn off screen (Plotly.toImage, laid out like the saved images), turned into pixels and
+  // added to the GIF; one 256-color palette, taken from the first, middle and last frames, is used for all of them.
+  const GIF_LIB = "https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js";
+  const GIF_WIDTH = 800;
+  let gifBusy = false;
+  async function pixelsOf(url, w, h) {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    return ctx.getImageData(0, 0, w, h).data;
+  }
+  async function saveGif() {
+    if (gifBusy || task !== null || frames.length < 2 || !spec) return;
+    stopReplay();
+    gifBusy = true; $("mf-gif").disabled = true;
+    const shown = curves, mark = replayMark, info = replayInfo.textContent;
+    try {
+      status.textContent = "Making the GIF: loading the encoder…";
+      const { GIFEncoder, quantize, applyPalette } = await import(GIF_LIB);
+      const n = Math.min(frames.length, Number($("mf-gif-frames").value) || 60);
+      const picks = Array.from({ length: n }, (_, k) => Math.round(k * (frames.length - 1) / Math.max(1, n - 1)));
+      const delay = Math.max(20, Math.round((Number($("mf-gif-seconds").value) || 6) * 1000 / n / 10) * 10);
+      const images = [];
+      for (let k = 0; k < picks.length; k++) {
+        status.textContent = "Making the GIF: frame " + (k + 1) + " of " + picks.length + "…";
+        const f = frames[picks[k]];
+        let values = f.values;
+        if (!values) { values = {}; replayNames.forEach((name, j) => { values[name] = f.vals[j]; }); }
+        const r = await client.call("curves", { data: dataPayload(), model, values });
+        const fig = figure(r.curves);
+        fig.layout.margin = Object.assign({}, fig.layout.margin, { t: 50 });
+        fig.layout.annotations = (fig.layout.annotations || []).concat([{ xref: "paper", yref: "paper", x: 0, y: 1, xanchor: "left", yanchor: "bottom", yshift: 14, showarrow: false,
+          text: "step " + (picks[k] + 1) + " of " + frames.length + " · reduced χ² = " + fmt(f.chi2_red), font: { size: 15, color: "#333" } }]);
+        const p = window.FigureExport.prepareFigure(fig, 6 / 7);
+        const scale = GIF_WIDTH / p.options.width;
+        const w = GIF_WIDTH, h = Math.round(p.options.height * scale);
+        const url = await Plotly.toImage(p.fig, { format: "png", width: p.options.width, height: p.options.height, scale });
+        images.push({ pixels: await pixelsOf(url, w, h), w, h });
+      }
+      status.textContent = "Making the GIF: encoding…";
+      const { w, h } = images[0];
+      const sample = [images[0], images[Math.floor(images.length / 2)], images[images.length - 1]];
+      const joined = new Uint8ClampedArray(sample.reduce((a, im) => a + im.pixels.length, 0));
+      let at = 0;
+      sample.forEach(im => { joined.set(im.pixels, at); at += im.pixels.length; });
+      const palette = quantize(joined, 256);
+      const gif = GIFEncoder();
+      images.forEach((im, k) => {
+        gif.writeFrame(applyPalette(im.pixels, palette), w, h, k === 0 ? { palette, delay, repeat: 0 } : { delay: k === images.length - 1 ? 2000 : delay });
+      });
+      gif.finish();
+      download(new Blob([gif.bytes()], { type: "image/gif" }), fileName + "_fit.gif");
+      status.textContent = "Saved the fit as a GIF (" + images.length + " frames, " + w + " × " + h + " pixels).";
+    } catch (error) {
+      status.textContent = "Could not make the GIF: " + error.message;
+    } finally {
+      gifBusy = false; $("mf-gif").disabled = false;
+      // the plot on the page is left as it was
+      draw(shown); replayMark = mark; drawChi(); replayInfo.textContent = info;
+    }
+  }
+  $("mf-gif").addEventListener("click", saveGif);
+
   // ------------------------------------------------------------------ saving
   // images use the shared size, resolution and font settings (figexport.js); the fit plot is 6:7 by default
   function download(blob, name) { window.FigureExport.download(blob, name); }
@@ -614,7 +698,7 @@
     });
   }
   let colorQueued = false; // redraw at most every 30 ms while a color is picked
-  ["mf-color-data", "mf-color-total"].forEach(id => document.getElementById(id).addEventListener("input", () => {
+  ["mf-color-data", "mf-color-total", "mf-fill-opacity", "mf-size-data", "mf-size-res", "mf-width-total"].forEach(id => document.getElementById(id).addEventListener("input", () => {
     if (colorQueued) return;
     colorQueued = true;
     setTimeout(() => { colorQueued = false; if (spec) draw(); }, 30);
@@ -624,13 +708,13 @@
     if (task === "fit") client.terminate();
     stopReplay();
     clearTimeout(curveTimer); clearTimeout(dataTimer);
-    names = []; doubletColors = []; history = []; replayMark = null; showFit = false; drawChi(); namesBox.replaceChildren();
+    names = []; doubletColors = []; doubletFills = []; doubletWidths = []; history = []; replayMark = null; showFit = false; drawChi(); namesBox.replaceChildren();
     rawText = null; spec = null; model = null; result = null; errorsValid = false; curves = null; frames = []; lastFrame = null; fileName = "spectrum";
     resetControls();
     paramsBox.replaceChildren();
     reportPre.style.display = "none"; reportPre.textContent = "";
     comparePre.style.display = "none"; comparePre.textContent = "";
-    replayRow.style.display = "none"; dataInfo.textContent = "";
+    replayRow.style.display = gifRow.style.display = "none"; dataInfo.textContent = "";
     saveReport.disabled = saveJson.disabled = saveCsv.disabled = true;
     if (typeof Plotly !== "undefined") Plotly.purge(plot);
     setTask(null);

@@ -534,6 +534,8 @@ a.card span {
 .contact-list li,
 .card span,
 .stat-label,
+.page p:has(> label.trace-color),
+.page p:has(> label.trace-size),
 figcaption {
   text-align: left;
   hyphens: manual;
@@ -706,3 +708,5 @@ figcaption {
 /* trace color pickers in the plotting tools */
 label.trace-color { white-space: nowrap; margin-left: .6rem; }
 .trace-color input[type=color], input[type=color].trace-color-input { width: 2.2rem; height: 1.5rem; padding: 0 .1rem; vertical-align: middle; border: 1px solid #bbb; border-radius: 3px; background: #fff; cursor: pointer; }
+label.trace-size { white-space: nowrap; margin-left: .6rem; }
+label.trace-size input[type=number] { width: 3.6rem; }

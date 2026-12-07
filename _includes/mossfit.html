@@ -1,4 +1,4 @@
-<div id="mf" data-worker="{{ '/public/js/mossfit-worker.js' | relative_url }}" data-py="{{ '/public/py/' | relative_url }}" data-pyodide="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/">
+<div id="mf" data-worker="{{ '/public/js/mossfit-worker.js' | relative_url }}?v={{ site.time | date: '%s' }}" data-v="{{ site.time | date: '%s' }}" data-py="{{ '/public/py/' | relative_url }}" data-pyodide="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/">
   <p>Fit a ⁵⁷Fe Mössbauer spectrum as a sum of quadrupole doublets (Lorentzian or Voigt lines) with the <code>mossfit</code> Python code, which runs in your browser. Files stay on your computer. The first fit downloads the Python libraries (numpy, scipy), which takes a little while.</p>
   <p class="note">File format: two columns, velocity (mm/s) and intensity (% transmission change: 0 off resonance, absorption dips negative), after any header. Everything before the two columns is ignored. The spectrum must already be folded.</p>
   <p><input type="file" id="mf-file" data-drop aria-label="Mössbauer spectrum file">
@@ -75,6 +75,12 @@
     <input type="range" id="mf-slider" min="0" max="0" value="0" step="1" style="width:min(28rem, 60%); vertical-align:middle" aria-label="Fit frame">
     <span id="mf-replay-info" class="note"></span>
   </p>
+  <p id="mf-gif-row" style="display:none">
+    <button type="button" id="mf-gif">Save the replay as a GIF</button>
+    <label style="margin-left:.5rem">Frames <select id="mf-gif-frames"><option value="30">30</option><option value="60" selected>60</option><option value="120">120</option><option value="240">240</option></select></label>
+    <label style="margin-left:.5rem">Length <select id="mf-gif-seconds"><option value="3">3 s</option><option value="6" selected>6 s</option><option value="12">12 s</option></select></label>
+    <span class="note">(an animation of the fit for slides: the steps are spread evenly over the fit, the last frame is held for 2 s; size and font follow the figure settings, 800 pixels wide)</span>
+  </p>
   <p>
     <button type="button" id="mf-png">Save PNG</button>
     <button type="button" id="mf-svg">Save SVG</button>
@@ -85,8 +91,12 @@
 
   <h4>Names and colors</h4>
   <p><label class="trace-color" style="margin-left:0">Data points <input type="color" id="mf-color-data" value="#4d4d4d"></label>
-     <label class="trace-color">Total fit <input type="color" id="mf-color-total" value="#191919"></label></p>
-  <p class="note">Doublet names are shown in the legend; leave blank for “doublet 1”, “doublet 2”, … LaTeX-style text works: <code>^{2+}</code>, <code>_{2}</code>, <code>\textit{...}</code>. The swatch next to each name sets its color.</p>
+     <label class="trace-size">size <input type="number" id="mf-size-data" min="0.5" max="30" step="0.5" value="6"></label>
+     <label class="trace-size">residual points <input type="number" id="mf-size-res" min="0.5" max="30" step="0.5" value="4"></label></p>
+  <p><label class="trace-color" style="margin-left:0">Total fit <input type="color" id="mf-color-total" value="#191919"></label>
+     <label class="trace-size">width <input type="number" id="mf-width-total" min="0.25" max="30" step="0.5" value="3"></label>
+     <label class="trace-color">Shading opacity <input type="number" id="mf-fill-opacity" min="0" max="100" step="1" value="22" style="width:4rem"> %</label></p>
+  <p class="note">Doublet names are shown in the legend; leave blank for “doublet 1”, “doublet 2”, … LaTeX-style text works: <code>^{2+}</code>, <code>_{2}</code>, <code>\textit{...}</code>. The swatches next to each name set the color of its line and of its shading (the shading follows the line color until you set it); the box sets its line width.</p>
   <div id="mf-names"></div>
 
   <h4>Parameters</h4>
