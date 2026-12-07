@@ -83,8 +83,10 @@
     <button type="button" id="mf-save-csv" disabled>Save curves (CSV)</button>
   </p>
 
-  <h4>Doublet names</h4>
-  <p class="note">Shown in the legend; leave blank for “doublet 1”, “doublet 2”, … LaTeX-style text works: <code>^{2+}</code>, <code>_{2}</code>, <code>\textit{...}</code>.</p>
+  <h4>Names and colors</h4>
+  <p><label class="trace-color" style="margin-left:0">Data points <input type="color" id="mf-color-data" value="#4d4d4d"></label>
+     <label class="trace-color">Total fit <input type="color" id="mf-color-total" value="#191919"></label></p>
+  <p class="note">Doublet names are shown in the legend; leave blank for “doublet 1”, “doublet 2”, … LaTeX-style text works: <code>^{2+}</code>, <code>_{2}</code>, <code>\textit{...}</code>. The swatch next to each name sets its color.</p>
   <div id="mf-names"></div>
 
   <h4>Parameters</h4>

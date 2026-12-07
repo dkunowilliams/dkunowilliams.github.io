@@ -165,6 +165,26 @@
     describe();
   }
 
-  window.FigureExport = { settings: settings, savePlot: savePlot, addDpi: addDpi, download: download };
+  // A small color picker for a trace: <label class="trace-color">Color <input type="color"></label>.
+  // onChange(color) runs while the color is being picked.
+  function colorInput(value, onChange, text, title) {
+    var label = document.createElement('label');
+    label.className = 'trace-color';
+    var input = document.createElement('input');
+    input.type = 'color';
+    input.value = value;
+    if (title) input.setAttribute('aria-label', title);
+    var queued = false; // redraw at most every 30 ms while the picker is dragged
+    input.addEventListener('input', function () {
+      if (queued) return;
+      queued = true;
+      setTimeout(function () { queued = false; onChange(input.value); }, 30);
+    });
+    label.append(text === undefined ? 'Color ' : text, input);
+    label.input = input;
+    return label;
+  }
+
+  window.FigureExport = { settings: settings, savePlot: savePlot, addDpi: addDpi, download: download, colorInput: colorInput };
   bindPanel();
 })();

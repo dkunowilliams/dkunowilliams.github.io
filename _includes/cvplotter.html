@@ -44,6 +44,7 @@
 
   <div id="cv-sr-panel" style="display:none; border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
     <p class="note">Enter each file's scan rate in its box below (filled in from the file when it is stated there). The peak current of every <em>selected</em> segment is measured against a baseline from the semiderivative fit of SD-fitter (Macedo et al., <em>Anal. Chem.</em> 2026, 98, 6217): the capacitive current and every other wave are subtracted from each peak. Each cycle (a forward and a reverse segment) is fitted on its own. The baseline and peak height are drawn dotted/solid on the voltammogram so you can check them. Segments of one file are averaged (error bars show the standard deviation).</p>
+    <p><label class="trace-color" style="margin-left:0">Point color <input type="color" id="cv-sr-color" value="#1f5fa8"></label> <span class="note">(every point; cathodic peaks are circles, anodic peaks squares)</span></p>
     <div id="cv-sr-plot"></div>
     <p id="cv-sr-text" class="note" role="status"></p>
     <p><button type="button" id="cv-sr-png">Save PNG</button> <button type="button" id="cv-sr-svg">Save SVG</button></p>

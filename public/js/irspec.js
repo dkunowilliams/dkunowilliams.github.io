@@ -300,7 +300,7 @@
       traces.push({
         x: xs, y: ys, yaxis: axis, mode: "lines", connectgaps: false,
         name: wrapLegend(s.label.trim() ? texToHtml(s.label) : escapeHtml(s.name), legendChars()),
-        line: { color: COLORS[s.color % COLORS.length], width: 3 },
+        line: { color: s.color, width: 3 },
         hovertemplate: "%{x:.1f} cm⁻¹<br>%{y:.4g}<extra></extra>",
       });
       let note;
@@ -363,14 +363,14 @@
 
       mine.forEach(s => {
         const row = document.createElement("div");
-        row.style.cssText = "margin:.6rem 0; padding:.4rem .6rem; background:#fbfbfb; border-left:3px solid " + COLORS[s.color % COLORS.length];
+        row.style.cssText = "margin:.6rem 0; padding:.4rem .6rem; background:#fbfbfb; border-left:3px solid " + s.color;
         const showLabel = document.createElement("label");
         s.showBox = document.createElement("input");
         s.showBox.type = "checkbox"; s.showBox.checked = s.visible;
         s.showBox.addEventListener("change", () => { s.visible = s.showBox.checked; draw(); });
         const nameText = document.createElement("strong");
         nameText.textContent = " " + s.name + " (" + s.x.length + " points, " + Math.max(...s.x).toFixed(0) + "–" + Math.min(...s.x).toFixed(0) + " cm⁻¹)";
-        nameText.style.color = COLORS[s.color % COLORS.length];
+        nameText.style.color = s.color;
         showLabel.append(s.showBox, nameText);
         row.append(showLabel, document.createElement("br"));
 
@@ -380,6 +380,7 @@
         legendInput.type = "text"; legendInput.size = 28; legendInput.value = s.label; legendInput.placeholder = s.name;
         legendInput.addEventListener("input", () => { s.label = legendInput.value; draw(); });
         legend.append(legendInput);
+        const pick = window.FigureExport.colorInput(s.color, c => { s.color = c; row.style.borderLeftColor = c; nameText.style.color = c; draw(); }, "Color ", "Color of " + s.name);
 
         const kindLabel = document.createElement("label");
         kindLabel.textContent = "  Data in file are: ";
@@ -390,7 +391,7 @@
 
         s.noteEl = document.createElement("div");
         s.noteEl.className = "note";
-        row.append(legend, kindLabel, s.noteEl);
+        row.append(legend, pick, kindLabel, s.noteEl);
         box.append(row);
       });
       list.append(box);
@@ -402,7 +403,7 @@
     for (const file of Array.from(fileInput.files)) {
       try {
         const found = await parseFile(file);
-        found.forEach(item => spectra.push(Object.assign(item, { file: file.name, label: "", color: nextColor++ })));
+        found.forEach(item => spectra.push(Object.assign(item, { file: file.name, label: "", color: COLORS[nextColor++ % COLORS.length] })));
         const first = found.find(f => f.kind !== "raw");
         if (!modeTouched && first && spectra.length === found.length) modeSelect.value = first.kind;
       } catch (error) {

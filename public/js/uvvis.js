@@ -204,7 +204,7 @@
       traces.push({
         x: xs, y: ys, yaxis: axis, mode: "lines", connectgaps: false,
         name: wrapLegend(s.label.trim() ? texToHtml(s.label) : s.name.replace(/&/g, "&amp;").replace(/</g, "&lt;"), legendChars()),
-        line: { color: COLORS[s.color % COLORS.length], width: 3 },
+        line: { color: s.color, width: 3 },
         hovertemplate: "%{x:.1f} nm<br>%{y:.4g}<extra></extra>",
       });
       s.noteEl.textContent = (factor === null ? "Plotted in a.u." : "Plotted as ε (path length " + (positive(s.pathInput) || 1) + " cm" + (positive(s.pathInput) ? "" : ", assumed") + ").") +
@@ -239,7 +239,9 @@
 
 
   // ---- Kinetics (follows the usual Cary analysis): spectra from one file, plus a Time/Abs file at the monitored wavelength
-  const KIN = { first: "#0000ff", last: "#ff0000", mid: "#c0c0c0", fit: "#0000ff" };
+  // kinetics colors, from the color pickers of the kinetics panel (uv-kin-color-first, -last, -mid, -points, -fit)
+  const KIN_DEFAULT = { first: "#0000ff", last: "#ff0000", mid: "#c0c0c0", points: "#000000", fit: "#0000ff" };
+  const kinColor = k => { const el = document.getElementById("uv-kin-color-" + k); return (el && el.value) || KIN_DEFAULT[k]; };
   const SECONDS = { s: 1, min: 60, h: 3600 };
   const noTopRight = { showline: true, mirror: false, ticks: "outside", zeroline: false, showgrid: false, linecolor: "#222", tickfont: { size: 14 } };
 
@@ -317,12 +319,12 @@
         let middleShown = false;
         lines.filter(l => !l.first && !l.last && (l.number - skipStart) % every === 0).forEach(l => {
           traces.push({ x: l.xs, y: l.ys, mode: "lines", connectgaps: false, name: "Intermediate spectra", showlegend: !middleShown, legendgroup: "mid", legendrank: 2,
-                        line: { color: KIN.mid, width: 0.8 }, hovertemplate: "%{x:.1f} nm<br>%{y:.4g}<extra>spectrum " + l.number + "</extra>" });
+                        line: { color: kinColor("mid"), width: 0.8 }, hovertemplate: "%{x:.1f} nm<br>%{y:.4g}<extra>spectrum " + l.number + "</extra>" });
           middleShown = true;
         });
         lines.filter(l => l.first || l.last).forEach(l => {
           traces.push({ x: l.xs, y: l.ys, mode: "lines", connectgaps: false, name: "Spectrum " + l.number, legendrank: l.first ? 1 : 3,
-                        line: { color: l.first ? KIN.first : KIN.last, width: 3 }, hovertemplate: "%{x:.1f} nm<br>%{y:.4g}<extra>spectrum " + l.number + "</extra>" });
+                        line: { color: kinColor(l.first ? "first" : "last"), width: 3 }, hovertemplate: "%{x:.1f} nm<br>%{y:.4g}<extra>spectrum " + l.number + "</extra>" });
         });
         const allX = used.flatMap(s => s.x);
         const xLo = lo !== null ? lo : Math.min(...allX), xHi = hi !== null ? hi : Math.max(...allX);
@@ -410,9 +412,9 @@
       layout["yaxis" + sfx] = Object.assign({ domain: [top - h, top], anchor: "x" + sfx, title: { text: m.ylabel, font: { size: 18 } }, exponentformat: "power", range: yr }, noTopRight);
       if (outside.length) data.push({ x: outside.map(p => p.t), y: outside.map(p => p.y), xaxis: "x" + sfx, yaxis: "y" + sfx, mode: "markers", marker: { symbol: "x", color: "#bdbdbd", size: 8 },
                                       hovertemplate: "t = %{x:.4g} " + unit + "<br>%{y:.4g}<extra>outside fit range</extra>" });
-      data.push({ x: inside.map(p => p.t), y: inside.map(p => p.y), xaxis: "x" + sfx, yaxis: "y" + sfx, mode: "markers", marker: { symbol: "x", color: "#000", size: 8 },
+      data.push({ x: inside.map(p => p.t), y: inside.map(p => p.y), xaxis: "x" + sfx, yaxis: "y" + sfx, mode: "markers", marker: { symbol: "x", color: kinColor("points"), size: 8 },
                   hovertemplate: "t = %{x:.4g} " + unit + "<br>%{y:.4g}<extra></extra>" });
-      if (segment) data.push({ x: [segment[0][0], segment[1][0]], y: [segment[0][1], segment[1][1]], xaxis: "x" + sfx, yaxis: "y" + sfx, mode: "lines", line: { color: KIN.fit, width: 1.8 }, hoverinfo: "skip" });
+      if (segment) data.push({ x: [segment[0][0], segment[1][0]], y: [segment[0][1], segment[1][1]], xaxis: "x" + sfx, yaxis: "y" + sfx, mode: "lines", line: { color: kinColor("fit"), width: 1.8 }, hoverinfo: "skip" });
 
       layout.annotations.push({ xref: "paper", yref: "paper", x: 0, y: top + 6 / plotH, xanchor: "left", yanchor: "bottom", showarrow: false, font: { size: 16 },
                                 text: "<b>" + m.title + "</b>" + (m.fit && m.fitRange ? "   <span style='font-size:13px'>(fit " + +m.fitRange[0].toPrecision(4) + "–" + +m.fitRange[1].toPrecision(4) + " " + unit + ", " + m.fit.n + " points)</span>" : "") });
@@ -532,14 +534,14 @@
 
       mine.forEach(s => {
         const row = document.createElement("div");
-        row.style.cssText = "margin:.6rem 0; padding:.4rem .6rem; background:#fbfbfb; border-left:3px solid " + COLORS[s.color % COLORS.length];
+        row.style.cssText = "margin:.6rem 0; padding:.4rem .6rem; background:#fbfbfb; border-left:3px solid " + s.color;
         const showLabel = document.createElement("label");
         s.showBox = document.createElement("input");
         s.showBox.type = "checkbox"; s.showBox.checked = s.visible;
         s.showBox.addEventListener("change", () => { s.visible = s.showBox.checked; draw(); });
         const nameText = document.createElement("strong");
         nameText.textContent = " " + s.name + " (" + s.x.length + " points, " + Math.min(...s.x).toFixed(0) + "–" + Math.max(...s.x).toFixed(0) + " nm)";
-        nameText.style.color = COLORS[s.color % COLORS.length];
+        nameText.style.color = s.color;
         showLabel.append(s.showBox, nameText);
         row.append(showLabel, document.createElement("br"));
 
@@ -569,7 +571,8 @@
         s.pathInput.addEventListener("input", () => { s.path = s.pathInput.value; draw(); });
         path.append(s.pathInput);
 
-        row.append(legend, conc, path, s.noteEl);
+        const pick = window.FigureExport.colorInput(s.color, c => { s.color = c; row.style.borderLeftColor = c; nameText.style.color = c; draw(); }, "Color ", "Color of " + s.name);
+        row.append(legend, pick, conc, path, s.noteEl);
         box.append(row);
       });
       list.append(box);
@@ -584,7 +587,7 @@
         found.filter(item => item.trace).forEach(item => { timeTraces.push(Object.assign(item, { file: file.name })); });
         const mine = found.filter(item => !item.trace);
         mine.forEach(item => spectra.push(Object.assign(item, {
-          file: file.name, label: "", visible: true, color: nextColor++, conc: "", concUnit: "mM", path: "",
+          file: file.name, label: "", visible: true, color: COLORS[nextColor++ % COLORS.length], conc: "", concUnit: "mM", path: "",
         })));
         if (found.some(item => item.trace)) notes.push(file.name + ": Time/Abs column found (used in Kinetics mode).");
       } catch (error) {
@@ -621,6 +624,12 @@
   [kinConc, kinPath, kinZero, kinInf, kinSkipStart, kinSkipEnd, kinEvery, kinYMin, kinYMax].concat(kinWindow.flatMap(w => [w.from, w.to])).forEach(el => el.addEventListener("input", draw));
   kinUnit.addEventListener("change", draw);
   kinLegend.addEventListener("change", draw);
+  let colorQueued = false; // redraw at most every 30 ms while a color is picked
+  document.querySelectorAll("#uv-kin-panel input[type=color]").forEach(el => el.addEventListener("input", () => {
+    if (colorQueued) return;
+    colorQueued = true;
+    setTimeout(() => { colorQueued = false; draw(); }, 30);
+  }));
   window.__uvKinetics = { linfit };
 
   // ---- Reset: clears the loaded files, every setting and the graphs (asked for by the Reset button, after confirmation)

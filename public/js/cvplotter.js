@@ -14,6 +14,7 @@
   const srPanel = document.getElementById("cv-sr-panel");
   const srPlot = document.getElementById("cv-sr-plot");
   const srText = document.getElementById("cv-sr-text");
+  const srColor = document.getElementById("cv-sr-color");
   const windowInputs = ["cv-cl", "cv-ch", "cv-al", "cv-ah"].map(id => document.getElementById(id));
   const elecToggle = document.getElementById("cv-elec");
   const sdToggle = document.getElementById("cv-sd");
@@ -309,7 +310,7 @@
         const values = good.map(item => item.r.peaks.reduce((best, q) => (Math.abs(q.ip) > Math.abs(best.ip) ? q : best)).ip);
         const mean = values.reduce((a, b) => a + b, 0) / values.length;
         const sd = values.length > 1 ? Math.sqrt(values.reduce((a, v) => a + (v - mean) ** 2, 0) / (values.length - 1)) : 0;
-        series[kind].push({ x: root, y: mean, sd, n: values.length, color: COLORS[file.color % COLORS.length], name: file.label.trim() ? texToHtml(file.label) : file.name });
+        series[kind].push({ x: root, y: mean, sd, n: values.length, name: file.label.trim() ? texToHtml(file.label) : file.name });
       });
     });
 
@@ -321,7 +322,7 @@
       traces.push({
         x: pts.map(p => p.x), y: pts.map(p => p.y), mode: "markers", type: "scatter", name: styles[kind].title,
         text: pts.map(p => p.name + (p.n > 1 ? " (mean of " + p.n + " segments)" : "")), hovertemplate: "%{text}<br>%{x:.4g}, %{y:.4g}<extra></extra>",
-        marker: { symbol: styles[kind].symbol, size: 10, color: pts.map(p => p.color), line: { color: "#222", width: 1 } },
+        marker: { symbol: styles[kind].symbol, size: 10, color: srColor.value || "#1f5fa8", line: { color: "#222", width: 1 } },
         error_y: { type: "data", array: pts.map(p => p.sd), visible: pts.some(p => p.n > 1), color: "#555" },
       });
       const fit = fitLine(pts.map(p => p.x), pts.map(p => p.y));
@@ -370,7 +371,7 @@
           { x: v.t, y: y(v.total), name: "Total fit", mode: "lines", line: { color: "#000", width: 3 } },
           { x: v.t, y: y(v.background), name: wrapLegend("Background (capacitive" + (entry.result.electrolysis ? " + electrolysis" : "") + ")", legendChars()), mode: "lines", line: { color: "#777", width: 2.5, dash: "dot" } },
         ];
-        v.components.forEach((comp, k) => traces.push({ x: v.t, y: y(comp), name: "Peak " + (k + 1), mode: "lines", line: { color: COLORS[(file.color + k + 1) % COLORS.length], width: 2.5, dash: "dash" } }));
+        v.components.forEach((comp, k) => traces.push({ x: v.t, y: y(comp), name: "Peak " + (k + 1), mode: "lines", line: { color: COLORS[(file.colorIndex + k + 1) % COLORS.length], width: 2.5, dash: "dash" } }));
         Plotly.react(div, traces, {
           title: { text: label.replace(/&/g, "&amp;").replace(/</g, "&lt;") + (entry.result.electrolysis ? " (with background electrolysis)" : ""), font: { size: 14 } },
           xaxis: Object.assign({ title: { text: "<i>t</i> / s", font: { size: 15 } } }, axis),
@@ -406,7 +407,7 @@
           name: wrapLegend(file.label.trim() ? texToHtml(file.label) : file.name.replace(/&/g, "&amp;").replace(/</g, "&lt;"), legendChars()),
           legendgroup: "file" + f,
           showlegend: first,
-          line: { color: COLORS[file.color % COLORS.length], width: 3 },
+          line: { color: file.color, width: 3 },
         });
         first = false;
         if (analysing) {
@@ -414,7 +415,7 @@
           if (r.pending) needFit = true;
           found.push({ f, s, r });
           if (r.ok && showBaselines()) {
-            const color = COLORS[file.color % COLORS.length];
+            const color = file.color;
             const common = { mode: "lines", type: "scatter", legendgroup: "file" + f, showlegend: false, hoverinfo: "skip" };
             r.peaks.forEach(q => {
               traces.push(Object.assign({ x: q.baseline.x, y: q.baseline.y, line: { color, width: 2, dash: "dot" } }, common));
@@ -448,7 +449,7 @@
       visibleBox.addEventListener("change", () => { file.visible = visibleBox.checked; draw(); });
       const title = document.createElement("strong");
       title.textContent = " " + file.name;
-      title.style.color = COLORS[file.color % COLORS.length];
+      title.style.color = file.color;
       visibleLabel.append(visibleBox, title);
       box.append(visibleLabel);
 
@@ -464,7 +465,7 @@
       box.append(detail);
 
       const info = document.createElement("div");
-      info.style.cssText = "white-space:pre-line; margin:.4rem 0; padding:.4rem .6rem; background:#fbfbfb; border-left:3px solid " + COLORS[file.color % COLORS.length];
+      info.style.cssText = "white-space:pre-line; margin:.4rem 0; padding:.4rem .6rem; background:#fbfbfb; border-left:3px solid " + file.color;
       file.infoEl = info;
       box.append(info);
 
@@ -475,7 +476,8 @@
       nameInput.title = "LaTeX: ^{sup}  _{sub}  \\textit{italic}  \\textbf{bold}  \\underline{underline}";
       nameInput.addEventListener("input", () => { file.label = nameInput.value; draw(); });
       nameLabel.append(nameInput);
-      box.append(document.createElement("br"), nameLabel, document.createElement("br"));
+      const pick = window.FigureExport.colorInput(file.color, c => { file.color = c; title.style.color = c; info.style.borderLeftColor = c; draw(); }, "Color ", "Color of " + file.name);
+      box.append(document.createElement("br"), nameLabel, pick, document.createElement("br"));
 
       if (srToggle.checked) {
         const rateLabel = document.createElement("label");
@@ -528,7 +530,7 @@
           if (data.meta.expected_segments && data.meta.expected_segments !== data.segments.length) {
             problems.push(file.name + ": header says " + data.meta.expected_segments + " segments, found " + data.segments.length + ".");
           }
-          files.push({ name: file.name.replace(/\.[^.]+$/, ""), data, rate: data.meta.scan_rate ? String(Math.round(Number(data.meta.scan_rate) * 1e5) / 100) : "", label: "", visible: true, color: nextColor++, shown: data.segments.map((_, k) => k >= data.segments.length - 2), id: nextId++ });
+          files.push({ name: file.name.replace(/\.[^.]+$/, ""), data, rate: data.meta.scan_rate ? String(Math.round(Number(data.meta.scan_rate) * 1e5) / 100) : "", label: "", visible: true, color: COLORS[nextColor % COLORS.length], colorIndex: nextColor++, shown: data.segments.map((_, k) => k >= data.segments.length - 2), id: nextId++ });
         } catch (error) {
           problems.push(file.name + ": " + String(error.message).trim().split("\n").pop());
         }
@@ -579,6 +581,12 @@
     status.textContent = "Ready. Choose a file.";
   });
   blToggle.addEventListener("change", () => { updatePanels(); draw(); });
+  let srColorQueued = false; // redraw at most every 30 ms while the color is picked
+  srColor.addEventListener("input", () => {
+    if (srColorQueued) return;
+    srColorQueued = true;
+    setTimeout(() => { srColorQueued = false; draw(); }, 30);
+  });
   sdToggle.addEventListener("change", () => { updatePanels(); draw(); });
   updatePanels();
 

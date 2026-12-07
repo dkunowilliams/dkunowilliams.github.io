@@ -29,6 +29,11 @@
        <label style="margin-left:1rem">and last <input type="number" id="uv-kin-skip-end" min="0" step="1" value="0" style="width:4rem"></label> spectra</p>
     <p><label>Plot every <input type="number" id="uv-kin-every" min="1" step="1" value="3" style="width:4rem"></label> intermediate spectrum
        <label style="margin-left:1rem"><input type="checkbox" id="uv-kin-legend"> Show legend</label></p>
+    <p>Colors: <label class="trace-color">first spectrum <input type="color" id="uv-kin-color-first" value="#0000ff"></label>
+       <label class="trace-color">last spectrum <input type="color" id="uv-kin-color-last" value="#ff0000"></label>
+       <label class="trace-color">intermediate <input type="color" id="uv-kin-color-mid" value="#c0c0c0"></label>
+       <label class="trace-color">fitted points <input type="color" id="uv-kin-color-points" value="#000000"></label>
+       <label class="trace-color">fit line <input type="color" id="uv-kin-color-fit" value="#0000ff"></label></p>
     <p><label>Absorbance axis min <input type="number" id="uv-kin-ymin" step="any" style="width:6rem"></label>
        <label>max <input type="number" id="uv-kin-ymax" step="any" style="width:6rem"></label>
        <span class="note">Wavelength limits are set under Plot options. Leave blank for automatic limits.</span></p>

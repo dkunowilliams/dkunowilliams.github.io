@@ -702,3 +702,7 @@ figcaption {
 #mv p.mv-sub { margin: .9rem 0 .2rem; font-weight: bold; }
 #mv input#mv-contact-extra { width: 3.5rem; }
 #mv .mv-swatch { display: inline-block; width: .8rem; height: .8rem; margin-right: .35rem; border-radius: 2px; vertical-align: -1px; }
+
+/* trace color pickers in the plotting tools */
+label.trace-color { white-space: nowrap; margin-left: .6rem; }
+.trace-color input[type=color], input[type=color].trace-color-input { width: 2.2rem; height: 1.5rem; padding: 0 .1rem; vertical-align: middle; border: 1px solid #bbb; border-radius: 3px; background: #fff; cursor: pointer; }

@@ -22,7 +22,10 @@
   const saveReport = $("mf-save-report"), saveJson = $("mf-save-json"), saveCsv = $("mf-save-csv"), saveParams = $("mf-save-params"), loadParams = $("mf-load-params");
 
   const COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]; // one per doublet, in order
-  const DATA_COLOR = "#4d4d4d";
+  // colors can be changed with the pickers: data and total fit (in the page), each doublet (next to its name)
+  let doubletColors = [];
+  const doubletColor = k => doubletColors[k] || COLORS[k % COLORS.length];
+  const pickedColor = (id, fallback) => { const el = document.getElementById(id); return (el && el.value) || fallback; };
   const LABELS = { delta: "δ (mm/s)", deq: "ΔEQ (mm/s)", wL: "Γ left", wR: "Γ right", ratio: "A_R/A_L", area: "area", base: "baseline", slope: "slope", gammaL: "Γ Lorentz (Voigt)" };
   // [name on the website, name in Python]: Jekyll does not publish files whose names start with "_", so __init__.py is served as init.py
   const PY_FILES = [["mossweb.py", "mossweb.py"], ["mossfit/init.py", "mossfit/__init__.py"], ["mossfit/data.py", "mossfit/data.py"], ["mossfit/model.py", "mossfit/model.py"],
@@ -178,22 +181,22 @@
     const traces = [];
     const withErrors = sigmaBox.checked;
     traces.push({ type: "scatter", mode: "markers", x: spec.v, y: spec.y, name: "data", xaxis: "x2", yaxis: "y", legendrank: 1,
-                  marker: { size: 6, color: DATA_COLOR },
+                  marker: { size: 6, color: pickedColor("mf-color-data", "#4d4d4d") },
                   error_y: withErrors ? { type: "data", array: spec.s, visible: true, thickness: 1, width: 0, color: "#b3b3b3" } : { visible: false } });
     let resLim = 3.5;
     const fitShown = showFit && c;
     if (fitShown) {
       traces.push({ type: "scatter", mode: "lines", x: c.vf, y: c.base, xaxis: "x2", yaxis: "y", showlegend: false, hoverinfo: "skip", line: { color: "#9c9c9c", width: 1.5, dash: "dash" } });
       c.doublets.forEach((curve, k) => {
-        const color = COLORS[k % COLORS.length];
+        const color = doubletColor(k);
         // the baseline trace right before each doublet is what the doublet's fill reaches down from
         traces.push({ type: "scatter", mode: "lines", x: c.vf, y: c.base, xaxis: "x2", yaxis: "y", showlegend: false, hoverinfo: "skip", line: { width: 0, color } });
         traces.push({ type: "scatter", mode: "lines", x: c.vf, y: curve, xaxis: "x2", yaxis: "y", name: wrapLegend(doubletName(k), 24), legendrank: 3 + k,
                       fill: "tonexty", fillcolor: rgba(color, 0.22), line: { color, width: 3 }, hoverinfo: "skip" });
       });
-      traces.push({ type: "scatter", mode: "lines", x: c.vf, y: c.total, xaxis: "x2", yaxis: "y", name: "total fit", legendrank: 2, line: { color: "#191919", width: 3 }, hoverinfo: "skip" });
+      traces.push({ type: "scatter", mode: "lines", x: c.vf, y: c.total, xaxis: "x2", yaxis: "y", name: "total fit", legendrank: 2, line: { color: pickedColor("mf-color-total", "#191919"), width: 3 }, hoverinfo: "skip" });
       traces.push({ type: "scatter", mode: "lines+markers", x: spec.v, y: c.residual, xaxis: "x", yaxis: "y2", showlegend: false, hoverinfo: "skip",
-                    marker: { size: 4, color: DATA_COLOR }, line: { color: DATA_COLOR, width: 1 } });
+                    marker: { size: 4, color: pickedColor("mf-color-data", "#4d4d4d") }, line: { color: pickedColor("mf-color-data", "#4d4d4d"), width: 1 } });
       resLim = Math.max(3.5, 1.15 * Math.max(...c.residual.map(Math.abs)));
     }
     let ymin = Infinity, ymax = -Infinity;
@@ -283,14 +286,21 @@
     if (!model) return;
     for (let k = 0; k < model.n_doublets; k++) {
       const label = document.createElement("label");
-      label.style.cssText = "display:inline-block; margin:0 1rem .4rem 0; padding-left:.4rem; border-left:4px solid " + COLORS[k % COLORS.length];
+      label.style.cssText = "display:inline-block; margin:0 1rem .4rem 0; padding-left:.4rem; border-left:4px solid " + doubletColor(k);
       const input = document.createElement("input");
       input.type = "text"; input.placeholder = "doublet " + (k + 1); input.value = names[k] || ""; input.style.width = "12rem";
       input.setAttribute("aria-label", "Name of doublet " + (k + 1));
       input.addEventListener("input", () => { names[k] = input.value; if (spec) draw(); });
       label.append("D" + (k + 1) + " ", input);
+      const pick = window.FigureExport.colorInput(doubletColor(k), c => { doubletColors[k] = c; label.style.borderLeftColor = c; renderParamColors(); if (spec) draw(); }, " ", "Color of doublet " + (k + 1));
+      pick.style.marginLeft = ".3rem";
+      label.append(pick);
       namesBox.append(label);
     }
+  }
+
+  function renderParamColors() {
+    paramsBox.querySelectorAll("td[data-doublet]").forEach(td => { td.style.borderLeftColor = doubletColor(Number(td.dataset.doublet)); });
   }
 
   function renderParams() {
@@ -310,7 +320,7 @@
       const cell = text => { const td = row.insertCell(); td.style.cssText = "padding:.15rem .6rem"; if (text !== undefined) td.textContent = text; return td; };
       const nameCell = cell(p.name);
       const m = /^D(\d+)\./.exec(p.name);
-      if (m) { nameCell.style.borderLeft = "4px solid " + COLORS[(Number(m[1]) - 1) % COLORS.length]; }
+      if (m) { nameCell.style.borderLeft = "4px solid " + doubletColor(Number(m[1]) - 1); nameCell.dataset.doublet = Number(m[1]) - 1; }
       cell(LABELS[p.name.split(".").pop()] || "");
 
       const valueCell = cell();
@@ -603,11 +613,18 @@
       else el.value = el.defaultValue;
     });
   }
+  let colorQueued = false; // redraw at most every 30 ms while a color is picked
+  ["mf-color-data", "mf-color-total"].forEach(id => document.getElementById(id).addEventListener("input", () => {
+    if (colorQueued) return;
+    colorQueued = true;
+    setTimeout(() => { colorQueued = false; if (spec) draw(); }, 30);
+  }));
+
   root.addEventListener("tool-reset", () => {
     if (task === "fit") client.terminate();
     stopReplay();
     clearTimeout(curveTimer); clearTimeout(dataTimer);
-    names = []; history = []; replayMark = null; showFit = false; drawChi(); namesBox.replaceChildren();
+    names = []; doubletColors = []; history = []; replayMark = null; showFit = false; drawChi(); namesBox.replaceChildren();
     rawText = null; spec = null; model = null; result = null; errorsValid = false; curves = null; frames = []; lastFrame = null; fileName = "spectrum";
     resetControls();
     paramsBox.replaceChildren();
