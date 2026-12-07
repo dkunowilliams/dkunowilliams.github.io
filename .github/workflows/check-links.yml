@@ -1,0 +1,43 @@
+# Builds the site and checks every link, image and script on it.
+# Runs on every push to main, on pull requests, and every Monday (outside
+# links can break without any change here). A failure shows a red X on the
+# commit and GitHub emails you; it does not stop GitHub Pages from deploying.
+name: Check links
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 15 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+
+      - name: Build site
+        run: bundle exec jekyll build
+        env:
+          JEKYLL_ENV: production
+
+      - name: Check links
+        # --swap-urls: treat links to the live site as links inside the build.
+        # --ignore-status-codes: sites that block automated checks
+        #   (403 publishers, 429 rate limits, 999 LinkedIn) are not counted as broken.
+        # To skip one link, add data-proofer-ignore to its tag.
+        run: |
+          gem install html-proofer -v "~> 5.0" --no-document
+          htmlproofer ./_site \
+            --swap-urls '^https\://dkunowilliams\.github\.io:' \
+            --ignore-status-codes '403,429,999'

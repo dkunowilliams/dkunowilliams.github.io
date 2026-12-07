@@ -26,7 +26,7 @@ description: Professional and research experience of Derek Kuno-Williams.
   <li>Mentored new students in lab and taught fundamental synthetic methods</li>
   <li>Published a <a href="https://doi.org/10.1039/d5dt01550b">paper</a> detailing catalytic racemization of L-lactate with a nickel pincer complex</li>
   </ul>
-<p class="note">Summarized in my <a href="http://hdl.handle.net/10427/V692TN287" class="pdf-link">undergraduate honors thesis</a>.</p>
+<p class="note">Summarized in my <a href="https://dl.tufts.edu/concern/pdfs/v692tn287" class="pdf-link">undergraduate honors thesis</a>.</p>
 
 </details>
 

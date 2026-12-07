@@ -74,7 +74,7 @@ box below to filter by title, journal, year, author, or keyword.</p>
       Tufts University, <strong>2024</strong>. Advisor: Prof. Yu Zhang.
     </p>
     <p class="pub-actions">
-      <a href="http://hdl.handle.net/10427/V692TN287" class="pdf-link">Thesis</a>
+      <a href="https://dl.tufts.edu/concern/pdfs/v692tn287" class="pdf-link">Thesis</a>
     </p>
   </li>
 </ul>
