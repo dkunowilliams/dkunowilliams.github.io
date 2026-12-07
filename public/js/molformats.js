@@ -302,7 +302,7 @@ export function readRes(text, options = {}) {
     el: a.el, label: a.label, frac: a.frac, pos: M3.vec(cell.A, a.frac), U: a.U, uiso: a.uiso, sym: false, dg: a.part,
   }));
   const out = options.grow !== false ? completeBySymmetry(asu, ops, cell, options.tol ?? 0.45) : asu;
-  return finishStructure(out, { kind: 'res', title, cell, ops, tol: options.tol ?? 0.45, asuCount: asu.length });
+  return finishStructure(out, { kind: 'res', title, cell, ops, tol: options.tol ?? 0.45, asuCount: asu.length, asu });
 }
 
 /** Read a CIF: the first data block with atom positions. Returns a structure (see top of file). */
@@ -365,7 +365,7 @@ export function readCif(text, options = {}) {
   const ops = opText.map(parseSymop).filter(Boolean);
   const atoms = fractional && options.grow !== false ? completeBySymmetry(asu, ops, cell, options.tol ?? 0.45) : asu;
   const name = block.name || '';
-  return finishStructure(atoms, { kind: 'cif', title: name, cell, ops: fractional ? ops : null, tol: options.tol ?? 0.45, asuCount: asu.length });
+  return finishStructure(atoms, { kind: 'cif', title: name, cell, ops: fractional ? ops : null, tol: options.tol ?? 0.45, asuCount: asu.length, asu: fractional ? asu : null });
 }
 
 // ---- Bonds
@@ -420,14 +420,19 @@ export function completeBySymmetry(asu, ops, cell, tol, maxAtoms = 4000) {
   const out = asu.map(a => Object.assign({}, a));
   const candidates = [];
   const T = [-1, 0, 1];
+  // each image is first moved by whole cells next to the asymmetric unit (operations such as x, -y-1/2, z put it
+  // two or more cells away), then tried in the neighbouring cells as well
+  const centre = [0, 1, 2].map(k => asu.reduce((t, a) => t + a.frac[k], 0) / asu.length);
   ops.forEach(op => {
     const isIdentity = op.W.join() === '1,0,0,0,1,0,0,0,1' && op.w.every(v => Math.abs(v) < 1e-9);
     const Rc = M3.mul(M3.mul(cell.A, op.W), cell.Ainv);
     asu.forEach(src => {
       const f0 = M3.vec(op.W, src.frac).map((v, k) => v + op.w[k]);
+      const sh = f0.map((v, k) => -Math.round(v - centre[k]));
+      f0.forEach((v, k) => { f0[k] = v + sh[k]; });
       const U = src.U ? M3.mul(M3.mul(Rc, src.U), M3.T(Rc)) : null;
       for (const tx of T) for (const ty of T) for (const tz of T) {
-        if (isIdentity && tx === 0 && ty === 0 && tz === 0) continue;
+        if (isIdentity && tx + sh[0] === 0 && ty + sh[1] === 0 && tz + sh[2] === 0) continue;
         const f = [f0[0] + tx, f0[1] + ty, f0[2] + tz];
         candidates.push({ src, f, pos: M3.vec(cell.A, f), U });
       }
@@ -461,6 +466,69 @@ export function completeBySymmetry(asu, ops, cell, tol, maxAtoms = 4000) {
     });
   }
   return out;
+}
+
+/**
+ * Grow one step, like the grow command of Olex2: for every symmetry copy of an asymmetric-unit fragment that is
+ * bonded to one of the seed atoms (indices into s.atoms; all atoms when omitted), add the whole copy.
+ * Repeating it completes a molecule on a special position and extends a polymer by one unit each time.
+ * Returns { structure, added } (the same structure and 0 when nothing is bonded), or null without a cell.
+ */
+export function growStructure(s, seeds = null, maxAtoms = 6000) {
+  if (!s.cell || !s.ops || !s.ops.length || !s.asu || !s.asu.length) return null;
+  const tol = s.tol ?? 0.45;
+  const { A, Ainv } = s.cell;
+  const asu = s.asu;
+  const asuFrags = finishStructure(asu.map(a => Object.assign({}, a)), { tol }).frags;
+  const fragOf = new Map();
+  asuFrags.forEach((f, k) => f.atoms.forEach(i => fragOf.set(i, k)));
+  const atoms = s.atoms.map(a => Object.assign({}, a));
+  const seedList = (seeds || atoms.map((_, i) => i)).filter(i => atoms[i] && atoms[i].frac);
+  const reach = maxCutoff(atoms.concat(asu), tol);
+  const allGrid = grid(atoms.map(a => a.pos), 1);
+  const isDuplicate = p => {
+    let dup = false;
+    allGrid.near(p, i => { if (!dup && dist(atoms[i].pos, p) < 0.35) dup = true; });
+    return dup;
+  };
+  const done = new Set();
+  let added = 0;
+  for (let o = 0; o < s.ops.length; o++) {
+    const op = s.ops[o];
+    const Rc = M3.mul(M3.mul(A, op.W), Ainv);
+    const img = asu.map(a => M3.vec(op.W, a.frac).map((v, k) => v + op.w[k]));
+    for (const si of seedList) {
+      const sf = atoms[si].frac;
+      asu.forEach((src, k) => {
+        const base = img[k].map((v, c) => Math.round(sf[c] - v));
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+          const t = [base[0] + dx, base[1] + dy, base[2] + dz];
+          const key = o + ':' + fragOf.get(k) + ':' + t.join(',');
+          if (done.has(key)) continue;
+          const f = [img[k][0] + t[0], img[k][1] + t[1], img[k][2] + t[2]];
+          const p = M3.vec(A, f);
+          if (dist(p, atoms[si].pos) > reach) continue;
+          if (!canBond(atoms[si], src, dist(p, atoms[si].pos), tol) || isDuplicate(p)) continue;
+          done.add(key);
+          // the whole copy of this fragment
+          for (const j of asuFrags[fragOf.get(k)].atoms) {
+            if (atoms.length >= maxAtoms) break;
+            const fj = [img[j][0] + t[0], img[j][1] + t[1], img[j][2] + t[2]];
+            const pj = M3.vec(A, fj);
+            if (isDuplicate(pj)) continue;
+            const a = asu[j];
+            atoms.push(Object.assign({}, a, { frac: fj, pos: pj, sym: true, U: a.U ? M3.mul(M3.mul(Rc, a.U), M3.T(Rc)) : null }));
+            allGrid.add(pj, atoms.length - 1);
+            added++;
+          }
+        }
+      });
+    }
+  }
+  if (!added) return { structure: s, added: 0 };
+  const meta = Object.assign({}, s);
+  delete meta.atoms; delete meta.bonds; delete meta.frags;
+  return { structure: finishStructure(atoms, meta), added };
 }
 
 /** Bonds, fragments (connected pieces) and their formulas. */

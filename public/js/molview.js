@@ -8,8 +8,8 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import {
   ELEMENTS, M3, eigSym, readCif, readRes, readXyz, readCube, finishStructure, cubeMatchesStructure,
   isosurface, distance, angle, torsion, packStructure, fragmentsOf, hydrogenBonds, closeContacts, fitPlane, planeAngle,
-  coordination,
-} from './molformats.js?v=4';
+  coordination, growStructure,
+} from './molformats.js?v=5';
 
 const $ = id => document.getElementById(id);
 const toolRoot = $('mv');
@@ -52,7 +52,9 @@ const opt = () => ({
   cell: $('mv-cell').checked,
   hbonds: $('mv-hbonds').checked,
 });
-const isOrtep = s => s === 'ortep' || s === 'classic';
+const isOrtep = s => s === 'ortep' || s === 'classic' || s === 'shiny';
+// ORTEP styles drawn with one bond color under 'Automatic'; the shiny style colors each half bond by its atom
+const oneBondColor = s => s === 'ortep' || s === 'classic';
 
 // ---------- three.js setup
 let renderer;
@@ -182,6 +184,7 @@ function material(kind, color, extra) {
   if (matCache.has(key)) return matCache.get(key);
   let m;
   if (kind === 'phong') m = new THREE.MeshPhongMaterial({ color, shininess: 70, specular: 0x555555 });
+  else if (kind === 'shiny') m = new THREE.MeshPhongMaterial({ color, shininess: 90, specular: 0x8a8a8a });
   else if (kind === 'lambert') m = new THREE.MeshLambertMaterial({ color });
   else if (kind === 'basic') m = new THREE.MeshBasicMaterial(Object.assign({ color }, extra || {}));
   matCache.set(key, m);
@@ -353,7 +356,8 @@ function rebuild() {
   const atoms = structure.atoms;
   const shapes = atoms.map(a => (visible(a) ? shapeOf(a, o) : null));
   atoms.forEach((a, i) => { a._shape = shapes[i]; });
-  const classic = o.style === 'classic', shaded = o.style === 'ortep';
+  const classic = o.style === 'classic', shaded = o.style === 'ortep' || o.style === 'shiny';
+  const surface = o.style === 'shiny' ? 'shiny' : 'phong';
 
   atoms.forEach((a, i) => {
     const shape = shapes[i];
@@ -367,7 +371,7 @@ function rebuild() {
       outline.userData.outline = true; // screen-only effect, left out of the GLB
       molGroup.add(outline);
     } else {
-      body = fixedMesh(geo, material('phong', color), shapeMatrix(a, shape));
+      body = fixedMesh(geo, material(surface, color), shapeMatrix(a, shape));
     }
     body.userData.atom = i;
     molGroup.add(body);
@@ -384,11 +388,11 @@ function rebuild() {
   });
 
   if (o.style !== 'space') {
-    const single = o.bondMode === 'single' || (o.bondMode === 'auto' && isOrtep(o.style));
+    const single = o.bondMode === 'single' || (o.bondMode === 'auto' && oneBondColor(o.style));
     const bondColor = o.bondMode === 'auto' && classic ? '#111111' : o.bondColor;
     let dashedNow = false;
     const addCyl = (p, q, color) => {
-      const mat = single && classic ? material('lambert', color) : material('phong', color);
+      const mat = single && classic ? material('lambert', color) : material(surface, color);
       if (dashedNow) dashedCylinder(molGroup, p, q, o.bondR * 0.8, mat, 0.13, 0.1);
       else cylinder(molGroup, p, q, o.bondR, mat);
     };
@@ -1027,6 +1031,23 @@ function showGeometry() {
   if (!g.cn) say(`${c} has no bonds. Use "Add bond" or the bond tolerance to bond it.`);
 }
 $('mv-grow').addEventListener('change', reread);
+function growNow(fromSelection) {
+  if (!structure) { say('Open a structure first.'); return; }
+  if (fromSelection && !selection.length) { say('Select the atoms to grow from first.'); return; }
+  const r = growStructure(structure, fromSelection ? selection.slice() : null);
+  if (!r) { say('Growing needs a CIF or RES file with a unit cell and symmetry operations.'); return; }
+  if (!r.added) { say(fromSelection ? 'Nothing to grow: no symmetry copy is bonded to the selected atoms.' : 'Nothing more to grow: every fragment is complete.'); return; }
+  // new atoms are appended, so selection, measurements and planes keep their atom numbers
+  structure = r.structure;
+  applyBondEdits(structure);
+  renderElementList();
+  renderFragments();
+  rebuild();
+  fitView();
+  say(`Added ${r.added} symmetry-generated atom${r.added === 1 ? '' : 's'}: ${structure.atoms.length} atoms, ${structure.frags.length} fragment${structure.frags.length === 1 ? '' : 's'} (${structure.frags.slice(0, 4).map(f => f.formula).join('; ')}${structure.frags.length > 4 ? '; …' : ''}).`);
+}
+$('mv-grow-now').addEventListener('click', () => growNow(false));
+$('mv-grow-sel').addEventListener('click', () => growNow(true));
 let tolTimer = 0;
 $('mv-tol').addEventListener('input', () => { clearTimeout(tolTimer); tolTimer = setTimeout(reread, 400); });
 $('mv-style').addEventListener('change', () => {
@@ -1276,7 +1297,7 @@ function svgDrawing(o, fsx, W, H) {
     const c = proj(a.pos);
     return { cx: c[0], cy: c[1], z: c[2], rx: Math.sqrt(l1), ry: Math.sqrt(l2), ang: Math.abs(a12) < 1e-12 ? (a11 >= a22 ? 0 : 90) : ang, a11, a12, a22 };
   };
-  const classic = o.style === 'classic', shaded = o.style === 'ortep';
+  const classic = o.style === 'classic', shaded = o.style === 'ortep' || o.style === 'shiny', shiny = o.style === 'shiny';
   const atoms = structure.atoms;
   const outlines = new Map();
   const onEllipsoid = (a, shape, k, cs, sn, p, q) => { // point on the principal ellipse of axes p, q
@@ -1290,7 +1311,7 @@ function svgDrawing(o, fsx, W, H) {
     outlines.set(i, e);
     const color = atomColor(a);
     let s = `<ellipse cx="${f2(e.cx)}" cy="${f2(e.cy)}" rx="${f2(e.rx)}" ry="${f2(e.ry)}" transform="rotate(${f2(e.ang)} ${f2(e.cx)} ${f2(e.cy)})" `;
-    s += classic ? 'fill="#ffffff" stroke="#000000" stroke-width="1.2"/>' : `fill="url(#${grad(color)})" stroke="${shaded ? '#000000' : darker(color, 0.4)}" stroke-width="${shaded ? 0.9 : 0.5}"/>`;
+    s += classic ? 'fill="#ffffff" stroke="#000000" stroke-width="1.2"/>' : `fill="url(#${grad(color)})" stroke="${shaded && !shiny ? '#000000' : darker(color, 0.4)}" stroke-width="${shaded && !shiny ? 0.9 : 0.5}"/>`;
     if (shape.ellipsoid && classic) { // the octant facing the viewer, bounded by three quarter ellipses
       const sg = shape.axes.map(ax => (ax[0] * toCam.x + ax[1] * toCam.y + ax[2] * toCam.z >= 0 ? 1 : -1));
       let d = '';
@@ -1341,7 +1362,7 @@ function svgDrawing(o, fsx, W, H) {
   };
   const line = (x1, y1, x2, y2, color, w, dash) => `<line x1="${f2(x1)}" y1="${f2(y1)}" x2="${f2(x2)}" y2="${f2(y2)}" stroke="${color}" stroke-width="${f2(w)}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
   if (o.style !== 'space') {
-    const single = o.bondMode === 'single' || (o.bondMode === 'auto' && isOrtep(o.style));
+    const single = o.bondMode === 'single' || (o.bondMode === 'auto' && oneBondColor(o.style));
     const bondColor = o.bondMode === 'auto' && classic ? '#111111' : o.bondColor;
     const wpx = 2 * o.bondR * pxPerA;
     for (const [i, j] of structure.bonds) {

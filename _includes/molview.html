@@ -18,6 +18,7 @@
         <option value="space">Space filling</option>
         <option value="ortep">ORTEP, shaded ellipsoids</option>
         <option value="classic">ORTEP, classic (principal ellipses and octant)</option>
+        <option value="shiny">ORTEP, shiny (bonds colored by atom)</option>
       </select></label>
       <label>Ellipsoid probability
       <select id="mv-prob">
@@ -48,8 +49,11 @@
       <input type="color" id="mv-label-color" value="#000000" aria-label="Label color">
       <label><input type="checkbox" id="mv-label-sym"> Label symmetry-generated atoms</label></p>
     <p><label><input type="checkbox" id="mv-show-h" checked> Show H atoms</label>
-       <label><input type="checkbox" id="mv-grow" checked> Complete molecules by symmetry (CIF, RES)</label>
        <label>Background <input type="color" id="mv-bg" value="#ffffff"></label></p>
+    <p><label><input type="checkbox" id="mv-grow" checked> Complete molecules by symmetry when opening (CIF, RES)</label>
+       <button type="button" id="mv-grow-now">Grow</button>
+       <button type="button" id="mv-grow-sel">Grow from selected atoms</button>
+       <span class="note">(like Olex2's grow: adds the symmetry copies bonded to the atoms shown, one step per click; untick the box to start from the asymmetric unit)</span></p>
     <p><label><input type="checkbox" id="mv-cell"> Unit cell</label>
        <label>Packing
        <select id="mv-pack">
