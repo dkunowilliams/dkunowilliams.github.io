@@ -14,7 +14,9 @@ author:
 cv_pdf: /pdfs/DerekKunoWilliams_Resume.pdf
 
 version: 2.0.0
-google_analytics_id: #UA-XXXX-Y
+# GoatCounter visitor counts: put your GoatCounter code here (the "yourcode" in
+# yourcode.goatcounter.com). Leave empty to turn counting off.
+goatcounter: "dkunwil"
 
 # Plugins: sitemap.xml and SEO/link-preview tags ({% seo %} in _includes/head.html)
 plugins:

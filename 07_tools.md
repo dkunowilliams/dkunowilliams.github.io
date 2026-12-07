@@ -8,7 +8,7 @@ description: Tools of Derek Kuno-Williams.
 
 ## Data plotting tools
 
-<p class="note">Each tool runs in your browser and your files never leave your computer. Select a tool to open it.</p>
+<p class="note">Each tool runs in your browser and your files never leave your computer. Select a tool to open it, then choose files or drag them onto the tool.</p>
 
 <!-- Plotly must load before the tool scripts below, which check for it as soon as they run. -->
 <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
@@ -39,6 +39,8 @@ description: Tools of Derek Kuno-Williams.
 
 <script src="{{ '/public/js/toolreset.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
 <script src="{{ '/public/js/samples.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
+<script src="{{ '/public/js/dropfiles.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
+<script src="{{ '/public/js/usage.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
 <script>
   // wide layout for this page (see cv.css)
   var wrapEl = document.querySelector(".wrap");

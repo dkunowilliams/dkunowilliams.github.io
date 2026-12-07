@@ -53,7 +53,9 @@
         transfer.items.add(new File([await response.blob()], name, { type: 'text/plain' }));
       }
       input.files = transfer.files;
-      input.dispatchEvent(new Event('change', { bubbles: true }));
+      input.dataset.loadingSample = 'true'; // lets usage.js tell examples from the visitor's own files
+      try { input.dispatchEvent(new Event('change', { bubbles: true })); }
+      finally { delete input.dataset.loadingSample; }
       if (button.dataset.sampleSelect) await choose(button.dataset.sampleSelect, transfer.files[0].name);
       button.dataset.loaded = 'true'; // loading it again would add a duplicate copy
     } catch (error) {

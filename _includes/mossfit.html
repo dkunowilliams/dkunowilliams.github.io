@@ -1,7 +1,7 @@
 <div id="mf" data-worker="{{ '/public/js/mossfit-worker.js' | relative_url }}" data-py="{{ '/public/py/' | relative_url }}" data-pyodide="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/">
   <p>Fit a ⁵⁷Fe Mössbauer spectrum as a sum of quadrupole doublets (Lorentzian or Voigt lines) with the <code>mossfit</code> Python code, which runs in your browser. Files stay on your computer. The first fit downloads the Python libraries (numpy, scipy), which takes a little while.</p>
   <p class="note">File format: two columns, velocity (mm/s) and intensity (% transmission change: 0 off resonance, absorption dips negative), after any header. Everything before the two columns is ignored. The spectrum must already be folded.</p>
-  <p><input type="file" id="mf-file" aria-label="Mössbauer spectrum file">
+  <p><input type="file" id="mf-file" data-drop aria-label="Mössbauer spectrum file">
      <button type="button" class="tool-reset" data-reset-tool="mf" data-tool-name="Mössbauer">Reset tool</button></p>
   <p class="sample-row">No data at hand? <button type="button" class="sample-btn" data-sample-input="mf-file" data-sample-files="{{ '/public/samples/example-mossbauer.b' | relative_url }}" data-sample-names="Example Mössbauer.b">Try example data</button>
      <span class="sample-note">(folded ⁵⁷Fe spectrum; <a class="sample-link" href="{{ '/public/samples/example-mossbauer.b' | relative_url }}" download>download the example file</a>)</span></p>

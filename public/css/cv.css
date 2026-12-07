@@ -646,3 +646,11 @@ figcaption {
 .sample-btn:hover { filter: brightness(1.1); }
 .sample-btn:disabled { opacity: .6; cursor: progress; }
 .sample-note { color: #777; font-size: .85rem; }
+
+/* Drag-and-drop onto a tool (public/js/dropfiles.js) */
+
+.drop-zone { transition: box-shadow .15s, background-color .15s; }
+.drop-zone.drop-active {
+  box-shadow: 0 0 0 3px var(--accent);
+  background-color: #fff8f2;
+}
