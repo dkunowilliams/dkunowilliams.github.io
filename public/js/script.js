@@ -13,3 +13,17 @@
     checkbox.checked = false;
   }, false);
 })(document);
+
+// Open every link in a new tab, except in-page jumps (#...), email/phone
+// links (they would leave a blank tab behind) and file downloads.
+(function(document) {
+  var links = document.querySelectorAll('a[href]');
+  for (var i = 0; i < links.length; i++) {
+    var a = links[i];
+    var href = a.getAttribute('href');
+    if (href.charAt(0) === '#' || /^(mailto|tel|javascript):/i.test(href) ||
+        a.hasAttribute('download') || a.hasAttribute('target')) continue;
+    a.target = '_blank';
+    a.rel = 'noopener';
+  }
+})(document);

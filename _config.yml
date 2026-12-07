@@ -10,6 +10,9 @@ author:
   name: Derek Kuno-Williams
   email: dkunowil@caltech.edu
 
+# Every CV link on the site points here; replace the file (or this path) to update it.
+cv_pdf: /pdfs/DerekKunoWilliams_Resume.pdf
+
 version: 2.0.0
 google_analytics_id: #UA-XXXX-Y
 
