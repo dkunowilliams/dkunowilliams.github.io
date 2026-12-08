@@ -171,7 +171,10 @@ function material(color) {
   }
   return matCache.get(key);
 }
-const colorOf = i => (atomColors && atomColors[i]) || (look() && look()[mol.atoms[i].el]) || (ELEMENTS[mol.atoms[i].el] || ELEMENTS.X).color;
+// colors: charges (while that tab is open), then one atom's own color, then the element's chosen color, then the style's
+const elementColors = {};  // element -> color chosen with the Color control
+const styleColor = el => (look() && look()[el]) || (ELEMENTS[el] || ELEMENTS.X).color;
+const colorOf = i => (atomColors && atomColors[i]) || mol.atoms[i].color || elementColors[mol.atoms[i].el] || styleColor(mol.atoms[i].el);
 
 // outlines (a black shell drawn from the inside) and quadrant lines (two tilted great circles facing the viewer);
 // both are screen effects, sized in screen pixels each frame and left out of the GLB model
@@ -211,6 +214,7 @@ let atomMeshes = [], bondMeshes = []; // bondMeshes: { meshes: [[m1, m2], ...], 
 
 function currentPos() { return displaced || mol.atoms.map(a => a.pos); }
 function rebuild() {
+  fillColorTargets();
   molGroup.clear(); labelGroup.clear();
   atomMeshes = []; bondMeshes = []; outlines = []; ringSets = [];
   const style = $('dv-style').value;
@@ -434,6 +438,7 @@ function drawLines(P) {
 }
 
 function rebuildSelection() {
+  if ($('dv-color-target').value === 'sel') syncColorPick();
   selGroup.clear();
   const P = currentPos();
   const ring = new THREE.MeshBasicMaterial({ color: 0xffb000, transparent: true, opacity: 0.45, depthWrite: false });
@@ -728,6 +733,7 @@ async function applyPy(cmd, payload, message) {
   const r = await busy(message || 'Working…', () => py(cmd, Object.assign({ atoms: packAtoms(), bonds: mol.bonds }, payload)));
   pushUndo();
   const m = fromPy(r);
+  m.atoms.forEach((a, i) => { const o = mol.atoms[i]; if (o && o.color && o.el === a.el) a.color = o.color; }); // keep chosen colors
   mol = m;
   afterEdit();
   keepInView();
@@ -757,9 +763,13 @@ function clickAtom(i, e) {
   }
   if (mode === 'delete') { deleteAtoms([i]); return; }
   if (mode === 'draw') {
-    if (e.shiftKey || e.altKey) { // change the element
-      if (mol.atoms[i].el === drawElement) return;
-      pushUndo(); mol.atoms[i].el = drawElement; afterEdit(true); return;
+    // an atom of another element becomes the chosen element (its hydrogens refilled); one of the same element,
+    // or any atom with Shift or Alt, gets a new atom bonded to it
+    if (mol.atoms[i].el !== drawElement && !e.shiftKey && !e.altKey) {
+      const was = mol.atoms[i].el;
+      applyPy('setel', { at: i, element: drawElement, fix_h: $('dv-fix-h').checked }, `Making ${was}${i + 1} ${drawElement}…`)
+        .then(() => say(`${was}${i + 1} is now ${drawElement}${$('dv-fix-h').checked ? ', with its hydrogens refilled' : ''}. Shift-click an atom to bond a new ${drawElement} to it instead.`)).catch(() => {});
+      return;
     }
     applyPy('attach', { at: i, element: drawElement, order: drawOrder }, 'Adding ' + drawElement + '…').then(() => say(`Added ${drawElement}${mol.atoms.length}.`)).catch(() => {});
     return;
@@ -868,6 +878,40 @@ function showMeasure() {
   out.append(input, ' ', btn);
 }
 
+// ------------------------------------------------------------------ atom colors
+function fillColorTargets() {
+  const sel = $('dv-color-target'), keep = sel.value;
+  const els = [...new Set(mol.atoms.map(a => a.el))].sort((a, b) => (a === 'C' ? -1 : b === 'C' ? 1 : a.localeCompare(b)));
+  const want = ['sel', ...els.map(e => 'el:' + e)].join('|');
+  if (sel.dataset.list === want) return;
+  sel.dataset.list = want;
+  sel.innerHTML = '<option value="sel">selected atoms</option>' + els.map(e => `<option value="el:${e}">all ${e}</option>`).join('');
+  sel.value = [...sel.options].some(o => o.value === keep) ? keep : 'sel';
+}
+function syncColorPick() {
+  const t = $('dv-color-target').value;
+  let c = null;
+  if (t.startsWith('el:')) c = elementColors[t.slice(3)] || styleColor(t.slice(3));
+  else if (selection.length) c = colorOf(selection[0]);
+  if (c) $('dv-color-pick').value = '#' + new THREE.Color(c).getHexString();
+}
+$('dv-color-target').addEventListener('change', syncColorPick);
+$('dv-color-pick').addEventListener('input', () => {
+  const t = $('dv-color-target').value, c = $('dv-color-pick').value;
+  if (t.startsWith('el:')) elementColors[t.slice(3)] = c;
+  else if (selection.length) selection.forEach(i => { mol.atoms[i].color = c; });
+  else { say('Select atoms first (Select mode, click them), or choose an element in the Color list.'); return; }
+  rebuild();
+});
+$('dv-color-reset').addEventListener('click', () => {
+  const t = $('dv-color-target').value;
+  if (t.startsWith('el:')) delete elementColors[t.slice(3)];
+  else if (selection.length) selection.forEach(i => { delete mol.atoms[i].color; });
+  else { Object.keys(elementColors).forEach(k => delete elementColors[k]); mol.atoms.forEach(a => delete a.color); }
+  syncColorPick();
+  rebuild();
+});
+
 // ------------------------------------------------------------------ toolbar
 const COMMON = ['H', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Br', 'I', 'B'];
 COMMON.forEach(el => {
@@ -891,7 +935,7 @@ function setMode(m) {
   view.dataset.mode = m;
   const hints = {
     select: 'Select: click atoms to measure them (Shift-click to select more than four); drag to rotate.',
-    draw: `Draw ${drawElement}: click empty space for a new atom, click an atom to bond a new one to it, drag from atom to atom for a bond, click a bond to change its order, Shift-click an atom to make it ${drawElement}.`,
+    draw: `Draw ${drawElement}: click empty space for a new atom, click an atom of another element to make it ${drawElement} (or one that is ${drawElement} to bond a new ${drawElement} to it; Shift-click always bonds a new one), drag from atom to atom for a bond, click a bond to change its order.`,
     fragment: 'Fragment: click an atom to attach the chosen group (a hydrogen is replaced), or empty space to place it alone.',
     delete: 'Delete: click an atom or a bond.',
     move: 'Move: drag an atom (or the selected atoms, or its whole molecule, as chosen beside the button); Shift-drag turns them, Alt-drag moves them toward or away from you; click to select.',
@@ -2163,9 +2207,9 @@ function levelAt(box, e) {
   if (!lv) return null;
   const rect = box.getBoundingClientRect();
   const x = (e.clientX - rect.left) * lv.W / rect.width, y = (e.clientY - rect.top) * lv.H / rect.height;
-  let best = null, bd = 6;
+  let best = null, bd = 10;   // generous: the nearest level within 10 units, a little past its ends
   for (const h of lv.hits) {
-    if (x < h.x0 - 3 || x > h.x1 + 3) continue;
+    if (x < h.x0 - 8 || x > h.x1 + 8) continue;
     const d = Math.abs(y - h.y);
     if (d < bd) { bd = d; best = h; }
   }
@@ -2178,14 +2222,16 @@ function levelAt(box, e) {
     const tipEl = box.querySelector('.dv-levels-tip');
     if (drag) {
       const lv = box._lv;
+      if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return; // a click, not yet a drag
+      drag.moved = true;
       const de = (e.clientY - drag.y) / box.getBoundingClientRect().height * lv.H / lv.ph * (drag.range[1] - drag.range[0]);
-      if (Math.abs(e.clientY - drag.y) > 2) drag.moved = true;
       lvRange = [drag.range[0] + de, drag.range[1] + de];
       $('dv-mo-view').value = 'custom';
       drawLevels();
       return;
     }
     const h = levelAt(box, e);
+    box.style.cursor = h ? 'pointer' : '';
     if (!tipEl) return;
     if (!h) { tipEl.style.display = 'none'; return; }
     tipEl.textContent = `${h.title === 'MO' ? '' : h.title + ' '}#${h.i + 1} ${orbLabel(h.i + 1, h.nocc)} · ${h.e.toFixed(3)} eV · ${(h.e / HARTREE_EV).toFixed(4)} Ha · occupation ${(+h.o).toFixed(h.o % 1 ? 3 : 0)}`;
@@ -2197,7 +2243,7 @@ function levelAt(box, e) {
   box.addEventListener('pointerleave', () => { const t = box.querySelector('.dv-levels-tip'); if (t) t.style.display = 'none'; });
   box.addEventListener('pointerdown', e => {
     if (e.button !== 0 || !box._lv) return;
-    drag = { y: e.clientY, range: box._lv.range.slice(), moved: false, h: levelAt(box, e) };
+    drag = { x: e.clientX, y: e.clientY, range: box._lv.range.slice(), moved: false, h: levelAt(box, e) };
     box.setPointerCapture(e.pointerId);
     box.classList.add('dv-dragging');
   });
@@ -2270,7 +2316,7 @@ async function showOrbital(index, kind = 'mo') {
   drawLevels();
 }
 function clearSurfaces() {
-  surfGroup.children.forEach(m => { m.geometry.dispose(); if (m.userData.screenOnly) m.material.dispose(); });
+  surfGroup.children.forEach(m => { m.geometry.dispose(); m.material.dispose(); });
   surfGroup.clear();
   surfOutlines = [];
   shownCube = null;
@@ -2290,24 +2336,58 @@ function outwardSign(pos, nor) {
   for (let i = 0; i < pos.length; i += 3) dot += (pos[i] - cx) * nor[i] + (pos[i + 1] - cy) * nor[i + 1] + (pos[i + 2] - cz) * nor[i + 2];
   return dot >= 0 ? 1 : -1;
 }
+// isosurfaces are cached per cube, isovalue and sign, so a new style, color or opacity redraws at once
+function isoCached(cube, iso, sign) {
+  if (!cube._iso) cube._iso = new Map();
+  const key = iso + '|' + sign;
+  let s = cube._iso.get(key);
+  if (!s) {
+    s = isosurface(cube, iso, sign);
+    cube._iso.set(key, s);
+    if (cube._iso.size > 6) cube._iso.delete(cube._iso.keys().next().value);
+  }
+  return s;
+}
+function surfaceMeshes(g, color, style, op, outline) {
+  const out = [];
+  const solid = (opts, order) => { const m = new THREE.Mesh(g, opts); m.renderOrder = order; out.push(m); return m; };
+  if (style === 'mesh' || style === 'meshsolid') {
+    if (style === 'meshsolid') solid(new THREE.MeshPhongMaterial({ color, transparent: true, opacity: Math.min(op, 0.3), side: THREE.DoubleSide, shininess: 30, depthWrite: false }), 2);
+    const w = new THREE.LineSegments(new THREE.WireframeGeometry(g), new THREE.LineBasicMaterial({ color, transparent: true, opacity: Math.max(0.35, Math.min(1, op + 0.1)) }));
+    w.userData.ownGeo = true; w.renderOrder = 3;
+    out.push(w);
+    return out;
+  }
+  if (style === 'glass') {
+    // back faces first, then front faces: soft see-through lobes that still read as solids
+    const mat = side => new THREE.MeshPhongMaterial({ color, transparent: true, opacity: Math.min(op, 0.55), side, shininess: 80, specular: 0x444444, depthWrite: false });
+    solid(mat(THREE.BackSide), 2);
+    solid(mat(THREE.FrontSide), 3);
+    return out;
+  }
+  const mat = style === 'matte'
+    ? new THREE.MeshLambertMaterial({ color, transparent: op < 1, opacity: op, side: THREE.DoubleSide, depthWrite: op >= 1 })
+    : new THREE.MeshPhongMaterial({ color, transparent: op < 1, opacity: op, side: THREE.DoubleSide, shininess: 90, specular: 0x5a5a5a, depthWrite: op >= 1 });
+  solid(mat, 2);
+  return out;
+}
 function drawSurfaces() {
-  surfGroup.children.forEach(m => { m.geometry.dispose(); if (m.userData.screenOnly) m.material.dispose(); });
+  surfGroup.children.forEach(m => { m.geometry.dispose(); m.material.dispose(); });
   surfGroup.clear();
   surfOutlines = [];
   if (!shownCube) { requestRender(); return; }
   const iso = Math.abs(parseFloat($('dv-iso').value)) || 0.03;
   const op = parseFloat($('dv-opacity').value);
+  const style = $('dv-surf-style').value;
   const lobes = shownCube.density ? [[1, $('dv-col-pos').value]] : [[1, $('dv-col-pos').value], [-1, $('dv-col-neg').value]];
   for (const [sign, color] of lobes) {
-    const s = isosurface(shownCube.cube, iso, sign);
+    const s = isoCached(shownCube.cube, iso, sign);
     if (!s.positions.length) continue;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(s.positions, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(s.normals, 3));
-    const m = new THREE.Mesh(g, new THREE.MeshPhongMaterial({ color, transparent: op < 1, opacity: op, side: THREE.DoubleSide, shininess: 40, depthWrite: op >= 1 }));
-    m.renderOrder = 2;
-    surfGroup.add(m);
-    if ($('dv-outline').checked) {
+    surfaceMeshes(g, color, style, op).forEach(m => surfGroup.add(m));
+    if ($('dv-outline').checked && style !== 'mesh' && style !== 'meshsolid') {
       const o = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { w: { value: 0.03 } }, vertexShader: OUTLINE_VS, fragmentShader: OUTLINE_FS, side: THREE.BackSide }));
       o.userData = { screenOnly: true, sign: outwardSign(s.positions, s.normals) };
       o.renderOrder = 1;
@@ -2317,6 +2397,20 @@ function drawSurfaces() {
   }
   requestRender();
 }
+$('dv-col-preset').addEventListener('change', () => {
+  const v = $('dv-col-preset').value;
+  if (v === 'custom') return;
+  const [pos, neg] = v.split(',');
+  $('dv-col-pos').value = pos; $('dv-col-neg').value = neg;
+  drawSurfaces();
+});
+['dv-col-pos', 'dv-col-neg'].forEach(id => $(id).addEventListener('input', () => { $('dv-col-preset').value = 'custom'; }));
+$('dv-surf-style').addEventListener('change', () => {
+  const st = $('dv-surf-style').value, op = $('dv-opacity');
+  if (st === 'glass' && parseFloat(op.value) > 0.55) op.value = 0.45;
+  if ((st === 'glossy' || st === 'matte') && parseFloat(op.value) < 0.6) op.value = 0.8;
+  drawSurfaces();
+});
 $('dv-mo-source').addEventListener('change', () => { fillMoList(); drawLevels(); });
 $('dv-mo-spin').addEventListener('change', () => { fillMoList(); });
 $('dv-mo-show').addEventListener('click', () => showOrbital(+$('dv-mo-list').value));

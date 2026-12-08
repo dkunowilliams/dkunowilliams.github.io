@@ -1005,6 +1005,46 @@ class Basis:
             out[sel] += (ang @ W) * rad[:, None]
         return out
 
+    def grid_values(self, lo, h, n, C, cut=25.0):
+        """sum_mu C[mu, k] phi_mu on a regular grid (origin lo and step h in bohr, n points a side): [k, nx, ny, nz].
+        A Cartesian Gaussian x^i y^j z^k exp(-a r^2) is a product of one factor per axis, so each primitive costs
+        three short 1D arrays and two small contractions over its own box (where exp(-a r^2) > e^-cut), instead
+        of an exponential at every grid point: tens of times faster for one orbital."""
+        C = np.asarray(C, float)
+        if C.ndim == 1:
+            C = C[:, None]
+        K = C.shape[1]
+        out = np.zeros((K, int(n[0]), int(n[1]), int(n[2])))
+        ax = [lo[d] + h * np.arange(n[d]) for d in range(3)]
+        mu = 0
+        for sh in self.shells:
+            nf = sh["nf"]
+            W = sh["T"].T @ C[mu:mu + nf]          # [nmon, K]
+            mu += nf
+            if not np.any(W):
+                continue
+            l, mons, c = sh["l"], sh["mons"], sh["center"]
+            for a, wp in zip(sh["exps"], sh["w"]):
+                r = math.sqrt(cut / a)
+                sl, F = [], []
+                for d in range(3):
+                    i0 = max(0, int(math.ceil((c[d] - r - lo[d]) / h)))
+                    i1 = min(int(n[d]), int(math.floor((c[d] + r - lo[d]) / h)) + 1)
+                    if i1 <= i0:
+                        break
+                    dx = ax[d][i0:i1] - c[d]
+                    e = np.exp(-a * dx * dx)
+                    F.append(np.stack([dx ** i * e for i in range(l + 1)]))   # [l+1, points on this axis]
+                    sl.append(slice(i0, i1))
+                if len(F) < 3:
+                    continue
+                A = np.zeros((K, l + 1, l + 1, l + 1))
+                A[:, mons[:, 0], mons[:, 1], mons[:, 2]] = wp * W.T
+                t = A @ F[2]                                    # [K, i, j, z]
+                t = np.einsum("Kijz,jy->Kiyz", t, F[1])
+                out[:, sl[0], sl[1], sl[2]] += np.einsum("Kiyz,ix->Kxyz", t, F[0])
+        return out
+
 
 def _fchk_sections(text):
     sec = {}
@@ -1291,9 +1331,6 @@ def cmd_orbital(p):
     kind = p.get("kind", "mo")
     spin = p.get("spin", "alpha")
     lo, h, n = _grid(np.asarray(o["xyz"]), p.get("spacing", 0.2), p.get("pad", 4.0), p.get("max_points", 1_500_000))
-    gx = [lo[d] + h * np.arange(n[d]) for d in range(3)]
-    X, Y, Z = np.meshgrid(*gx, indexing="ij")
-    pts = np.stack([X.ravel(), Y.ravel(), Z.ravel()], 1) / BOHR
     if kind == "mo":
         C = o["beta"] if (spin == "beta" and o["beta"] is not None) else o["alpha"]
         idx = int(p["index"])
@@ -1313,21 +1350,37 @@ def cmd_orbital(p):
         ca, wa = occ_cols(o["alpha"], o["occ_a"], o["nocc_a"])
         if o["beta"] is not None:
             cb, wb = occ_cols(o["beta"], o["occ_b"], o["nocc_b"])
-        else:   # restricted: occupations already count both spins when given, else double
-            if o["occ_a"] is None:
-                wa = wa * 2
+        else:   # restricted: occupations already count both spins when given; else doubly occupied up to the
+            # beta count, singly (restricted open shell) up to the alpha count
             cb, wb = None, None
-        if kind == "spin":
-            if cb is None:
-                raise ValueError("A restricted calculation has no spin density.")
+            na = int(o["nocc_a"] or 0)
+            nb = o.get("nocc_b")
+            nb = na if nb is None else int(nb)
+            if o["occ_a"] is None:
+                wa = np.where(np.arange(len(wa)) < min(na, nb), 2.0, 1.0)
+            if kind == "spin":   # the singly occupied orbitals
+                if o["occ_a"] is not None:
+                    occ = np.asarray(o["occ_a"][:o["alpha"].shape[1]], float)
+                    single = np.nonzero(np.abs(occ - 1.0) < 0.01)[0]
+                else:
+                    single = np.arange(nb, na) if na > nb else np.arange(0)
+                if not len(single):
+                    raise ValueError("A closed-shell (restricted) calculation has no spin density.")
+                ca, wa = o["alpha"][:, single], np.ones(len(single))
+        if kind == "spin" and cb is not None:
             wb = -wb
         cols = np.hstack([ca, cb]) if cb is not None else ca
         weights = np.concatenate([wa, wb]) if cb is not None else wa
-    vals = np.empty(len(pts), np.float64)
-    chunk = 20000 if cols.shape[1] < 8 else max(2000, 200000 // cols.shape[1])
-    for s in range(0, len(pts), chunk):
-        v = basis.values(pts[s:s + chunk], cols)
-        vals[s:s + chunk] = v[:, 0] if weights is None else (v ** 2) @ weights
+    lo_b, h_b = lo / BOHR, h / BOHR
+    if weights is None:
+        vals = basis.grid_values(lo_b, h_b, n, cols)[0].ravel()
+    else:   # densities: orbitals in batches that keep memory near 100 MB
+        acc = np.zeros(tuple(int(v) for v in n))
+        batch = max(1, int(1.2e7 // max(1, int(np.prod(n)))))
+        for s in range(0, cols.shape[1], batch):
+            v = basis.grid_values(lo_b, h_b, n, cols[:, s:s + batch])
+            acc += np.einsum("kxyz,k->xyz", v * v, weights[s:s + batch])
+        vals = acc.ravel()
     dv = (h / BOHR) ** 3
     norm = float(np.sum(vals ** 2) * dv) if weights is None else float(np.sum(vals) * dv)
     data = vals.astype(np.float32)
@@ -1869,6 +1922,36 @@ def cmd_attach(p):
     xyz = np.vstack([xyz, pos])
     bonds.append([at, len(els) - 1, order])
     return _result(els, xyz, bonds, {"new": len(els) - 1})
+
+
+def cmd_setel(p):
+    """Atom `at` becomes `element`. A terminal atom moves along its bond to the new bond length; with fix_h, the
+    hydrogens on it are taken off and put back as its new valence asks (so C-H3 clicked to O becomes O-H)."""
+    els, xyz, bonds = _unpack(p)
+    at = int(p["at"])
+    el = _sym(_z(p.get("element", "C")))
+    els[at] = el
+    nbrs = [b[1] if b[0] == at else b[0] for b in bonds if at in (b[0], b[1])]
+    heavy = [j for j in nbrs if els[j] != "H"]
+    if len(nbrs) == 1:   # terminal: the new bond length
+        j = nbrs[0]
+        order = next(b[2] for b in bonds if at in (b[0], b[1]))
+        d = xyz[at] - xyz[j]
+        r = float(np.linalg.norm(d)) or 1.0
+        xyz[at] = xyz[j] + d / r * _ideal_length(els[j], el, order)
+    if p.get("fix_h", True) and el != "H" and el in VALENCE and el not in METALS:
+        drop = sorted(j for j in nbrs if els[j] == "H" and len([b for b in bonds if j in (b[0], b[1])]) == 1)
+        if drop:
+            keep = [i for i in range(len(els)) if i not in set(drop)]
+            remap = {old: new for new, old in enumerate(keep)}
+            els = [els[i] for i in keep]
+            xyz = xyz[keep]
+            bonds = [[remap[b[0]], remap[b[1]], b[2]] for b in bonds if b[0] in remap and b[1] in remap]
+            at = remap[at]
+        r = cmd_addh({"atoms": [[e, *x] for e, x in zip(els, xyz.tolist())], "bonds": bonds, "only": [at]})
+        r["at"] = at
+        return r
+    return _result(els, xyz, bonds, {"at": at})
 
 
 def cmd_addh(p):
@@ -3167,4 +3250,4 @@ COMMANDS = {"read": cmd_read, "orbital": cmd_orbital, "spectrum": cmd_spectrum, 
             "options": cmd_options, "attach": cmd_attach, "addh": cmd_addh, "clean": cmd_clean,
             "setgeom": cmd_setgeom, "measure": cmd_measure, "fragments": cmd_fragments, "fragment": cmd_fragment,
             "smiles": cmd_smiles, "bonds": cmd_bonds, "displace": cmd_displace, "forget": cmd_forget,
-            "massspec": cmd_massspec, "colldiam": cmd_colldiam, "optimize": cmd_optimize}
+            "massspec": cmd_massspec, "setel": cmd_setel, "colldiam": cmd_colldiam, "optimize": cmd_optimize}

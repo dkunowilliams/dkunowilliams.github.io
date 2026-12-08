@@ -11,7 +11,7 @@
   <div class="dv-toolbar" role="toolbar" aria-label="Builder">
     <span class="dv-group" role="radiogroup" aria-label="Mouse mode">
       <button type="button" class="dv-mode" data-mode="select" aria-pressed="true" title="Click atoms to select and measure them (S)">Select</button>
-      <button type="button" class="dv-mode" data-mode="draw" aria-pressed="false" title="Click empty space for a new atom, an atom to bond a new one to it, drag between atoms for a bond, click a bond to change its order, Shift-click an atom to change its element (D)">Draw</button>
+      <button type="button" class="dv-mode" data-mode="draw" aria-pressed="false" title="Click empty space for a new atom; click an atom of another element to change it to the chosen element, or one of the same element (or Shift-click any atom) to bond a new one to it; drag between atoms for a bond; click a bond to change its order (D)">Draw</button>
       <button type="button" class="dv-mode" data-mode="fragment" aria-pressed="false" title="Click an atom (a hydrogen is replaced) to attach the chosen group or ligand (F)">Fragment</button>
       <button type="button" class="dv-mode" data-mode="delete" aria-pressed="false" title="Click an atom or a bond to delete it (X)">Delete</button>
       <button type="button" class="dv-mode" data-mode="move" aria-pressed="false" title="Drag an atom, the selected atoms or a whole molecule; Shift-drag turns it about its centre, Alt-drag moves it nearer or further (M)">Move</button>
@@ -19,6 +19,7 @@
     <label class="dv-group" title="What Move mode drags">Move <select id="dv-move-what"><option value="atom">atom</option><option value="selection">selected atoms</option><option value="molecule" selected>molecule</option></select></label>
     <span class="dv-group" id="dv-elements" aria-label="Element"></span>
     <label class="dv-group">Element <select id="dv-element" aria-label="Element to draw"></select></label>
+    <label class="dv-group" title="When an atom is clicked to change its element, take its hydrogens off and add the ones the new element needs"><input type="checkbox" id="dv-fix-h" checked> fix H</label>
     <span class="dv-group" aria-label="Bond order">Bond
       <button type="button" class="dv-order" data-order="1" aria-pressed="true">single</button><button type="button" class="dv-order" data-order="2" aria-pressed="false">double</button><button type="button" class="dv-order" data-order="3" aria-pressed="false">triple</button></span>
     <label class="dv-group">Fragment <select id="dv-fragment" aria-label="Fragment to attach"><option value="Me">methyl</option></select></label>
@@ -43,6 +44,9 @@
     <span class="dv-group">Distance line <select id="dv-line-color" aria-label="Color of the distance line"><option value="#d62728">red</option><option value="#2ca02c">green</option><option value="#1f5fa8">blue</option><option value="#111111">black</option><option value="#ff7f0e">orange</option><option value="#9467bd">purple</option></select>
       <select id="dv-line-kind" aria-label="Kind of line"><option value="dash">dashed, with distance</option><option value="dashonly">dashed, no label</option><option value="dot">dotted, with distance</option></select>
       <button type="button" id="dv-line-add" title="Between the two selected atoms (Select mode): forming or breaking bonds, contacts">Add</button><button type="button" id="dv-line-clear">Clear</button></span>
+    <span class="dv-group" title="Color the selected atoms, or every atom of one element; bonds take the colors of their atoms">Color <select id="dv-color-target" aria-label="Atoms to color"><option value="sel">selected atoms</option></select>
+      <input type="color" id="dv-color-pick" value="#909090" aria-label="Atom color">
+      <button type="button" id="dv-color-reset" title="Back to the colors of the chosen style">Default colors</button></span>
   </div>
 
   <div class="dv-view" id="dv-view"><div class="dv-tip" id="dv-tip"></div><div class="dv-legend" id="dv-legend"></div></div>
@@ -132,7 +136,9 @@
        <button type="button" id="dv-mo-hide">Hide surfaces</button></p>
     <p><label>Isovalue <input type="number" id="dv-iso" value="0.03" step="0.005" min="0.0001" style="width:5.5rem"></label>
        <label>Grid <select id="dv-grid"><option value="0.3">coarse (fast)</option><option value="0.2" selected>medium</option><option value="0.13">fine</option></select></label>
-       <label>Colors <input type="color" id="dv-col-pos" value="#2f6fd6" aria-label="Positive lobe color"> <input type="color" id="dv-col-neg" value="#d6452f" aria-label="Negative lobe color"></label>
+       <label title="How the lobes are drawn: glossy or matte solids, a wire mesh (alone or over a faint solid), or translucent glass that shows the atoms inside">Surface <select id="dv-surf-style"><option value="glossy" selected>solid, glossy</option><option value="matte">solid, matte</option><option value="mesh">mesh</option><option value="meshsolid">mesh over faint solid</option><option value="glass">translucent</option></select></label>
+       <label>Colors <select id="dv-col-preset" aria-label="Color pair"><option value="#2f6fd6,#d6452f" selected>blue / red</option><option value="#2b6ca3,#f2a516">blue / orange</option><option value="#9e1b1b,#f7e43a">red / yellow</option><option value="#9a6cf0,#5cc8d6">purple / cyan</option><option value="#2a2a2a,#efefef">black / white</option><option value="#2e9e44,#c23bb5">green / magenta</option><option value="custom">custom</option></select>
+         <input type="color" id="dv-col-pos" value="#2f6fd6" aria-label="Positive lobe color"> <input type="color" id="dv-col-neg" value="#d6452f" aria-label="Negative lobe color"></label>
        <label>Opacity <input type="range" id="dv-opacity" min="0.2" max="1" step="0.05" value="0.8"></label>
        <button type="button" id="dv-cube-save">Save cube</button></p>
     <p><label>View <select id="dv-mo-view"><option value="frontier" selected>frontier orbitals (HOMO−4 to LUMO+4)</option><option value="wide">HOMO−10 to LUMO+10</option><option value="occupied">occupied</option><option value="all">all orbitals</option><option value="custom" disabled>custom (zoomed)</option></select></label>
