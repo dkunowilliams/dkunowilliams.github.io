@@ -1,0 +1,192 @@
+<div id="dv" data-worker="{{ '/public/js/dftview-worker.js' | relative_url }}?v={{ site.time | date: '%s' }}" data-v="{{ site.time | date: '%s' }}" data-py="{{ '/public/py/' | relative_url }}" data-pyodide="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/">
+  <p>Build a molecule, write its Gaussian or ORCA input file, and look at what comes back: optimization steps, vibrations with IR and Raman spectra, TD-DFT excited states with UV-Vis and ECD spectra, molecular orbitals, charges and thermochemistry. The reading, spectra, orbitals and building run in Python in your browser; files stay on your computer.</p>
+  <p class="note">Files: Gaussian <code>.log</code> / <code>.out</code>, formatted checkpoints (<code>.fchk</code>, for orbitals), ORCA <code>.out</code> (versions 5 and 6; with orbitals when run with <code>! PrintBasis PrintMOs</code>), Molden files (<code>.molden</code>, e.g. from <code>orca_2mkl name -molden</code>, for orbitals), cube files (<code>.cube</code>), input files (<code>.gjf</code>, <code>.com</code>, <code>.inp</code>) and structures (<code>.xyz</code>, also multi-frame trajectories, <code>.cif</code>, <code>.res</code>). A log and an fchk or Molden file with the same name are paired for orbitals.</p>
+  <p><input type="file" id="dv-files" data-drop multiple aria-label="Output, checkpoint, orbital and structure files">
+     <button type="button" class="tool-reset" data-reset-tool="dv" data-tool-name="DFT input and output">Reset tool</button></p>
+  <p class="sample-row">No data at hand? <button type="button" class="sample-btn" data-sample-input="dv-files" data-sample-files="{{ '/public/samples/example-dft-td.log' | relative_url }},{{ '/public/samples/example-dft-td.fchk' | relative_url }},{{ '/public/samples/example-dft-raman.log' | relative_url }},{{ '/public/samples/example-dft-opt.log' | relative_url }},{{ '/public/samples/example-dft-orca-td.out' | relative_url }}" data-sample-names="Example TD-DFT.log,Example TD-DFT.fchk,Example frequencies.log,Example optimization.log,Example ORCA TD-DFT.out">Try example data</button>
+     <span class="sample-note">(divinylbenzene: Gaussian 16 optimization, frequencies with Raman, TD-DFT with its fchk, and ORCA 6 TD-DFT; from the <a class="sample-link" href="https://github.com/cclib/cclib">cclib</a> test set, BSD licence)</span></p>
+  <p id="dv-status" class="note" role="status">Ready. Choose files, or build a molecule below.</p>
+  <div id="dv-filelist" class="dv-filelist"></div>
+
+  <div class="dv-toolbar" role="toolbar" aria-label="Builder">
+    <span class="dv-group" role="radiogroup" aria-label="Mouse mode">
+      <button type="button" class="dv-mode" data-mode="select" aria-pressed="true" title="Click atoms to select and measure them (S)">Select</button>
+      <button type="button" class="dv-mode" data-mode="draw" aria-pressed="false" title="Click empty space for a new atom, an atom to bond a new one to it, drag between atoms for a bond, click a bond to change its order, Shift-click an atom to change its element (D)">Draw</button>
+      <button type="button" class="dv-mode" data-mode="fragment" aria-pressed="false" title="Click an atom (a hydrogen is replaced) to attach the chosen group or ligand (F)">Fragment</button>
+      <button type="button" class="dv-mode" data-mode="delete" aria-pressed="false" title="Click an atom or a bond to delete it (X)">Delete</button>
+    </span>
+    <span class="dv-group" id="dv-elements" aria-label="Element"></span>
+    <label class="dv-group">Element <select id="dv-element" aria-label="Element to draw"></select></label>
+    <span class="dv-group" aria-label="Bond order">Bond
+      <button type="button" class="dv-order" data-order="1" aria-pressed="true">single</button><button type="button" class="dv-order" data-order="2" aria-pressed="false">double</button><button type="button" class="dv-order" data-order="3" aria-pressed="false">triple</button></span>
+    <label class="dv-group">Fragment <select id="dv-fragment" aria-label="Fragment to attach"><option value="Me">methyl</option></select></label>
+  </div>
+  <div class="dv-toolbar">
+    <button type="button" id="dv-addh" title="Hydrogens on open valences (bond orders as drawn)">Add H</button>
+    <button type="button" id="dv-clean" title="A quick force-field clean-up of bond lengths and angles">Clean up</button>
+    <label><input type="checkbox" id="dv-fix-sel"> keep selected atoms fixed</label>
+    <button type="button" id="dv-undo" title="Undo (Ctrl+Z)">Undo</button>
+    <button type="button" id="dv-redo" title="Redo (Ctrl+Y)">Redo</button>
+    <button type="button" id="dv-clear">New molecule</button>
+    <button type="button" id="dv-fit" title="Fit the molecule to the view">Center</button>
+    <label>Style <select id="dv-style"><option value="ball" selected>ball and stick</option><option value="stick">sticks</option><option value="space">space filling</option></select></label>
+    <label><input type="checkbox" id="dv-numbers"> atom numbers</label>
+  </div>
+
+  <div class="dv-view" id="dv-view"><div class="dv-tip" id="dv-tip"></div><div class="dv-legend" id="dv-legend"></div></div>
+  <p class="note">Drag to rotate, Shift-drag to spin, scroll to zoom, right-drag to move. Keys: S, D, F, X switch the mouse mode; Delete removes the selected atoms; Ctrl+Z undoes.</p>
+  <p id="dv-measure" class="dv-measure" role="status"></p>
+  <p><label>SMILES <input type="text" id="dv-smiles" placeholder="e.g. c1ccccc1O" spellcheck="false" autocomplete="off" style="width:16rem"></label>
+     <button type="button" id="dv-smiles-go">Build from SMILES</button>
+     <button type="button" id="dv-from-viewer" title="The structure open in the crystal structure viewer on this page">Take from structure viewer</button>
+     <button type="button" id="dv-keep-frag" style="display:none">Keep the largest molecule only</button>
+     <button type="button" id="dv-save-xyz">Save .xyz</button>
+     <button type="button" id="dv-save-png">Save image (PNG)</button></p>
+
+  <div class="dv-tabs" role="tablist" aria-label="Results">
+    <button type="button" role="tab" data-tab="summary" aria-selected="true">Summary</button>
+    <button type="button" role="tab" data-tab="opt" aria-selected="false">Optimization</button>
+    <button type="button" role="tab" data-tab="vib" aria-selected="false">Vibrations</button>
+    <button type="button" role="tab" data-tab="spec" aria-selected="false">Spectra</button>
+    <button type="button" role="tab" data-tab="td" aria-selected="false">Excited states</button>
+    <button type="button" role="tab" data-tab="mo" aria-selected="false">Orbitals</button>
+    <button type="button" role="tab" data-tab="charges" aria-selected="false">Charges</button>
+    <button type="button" role="tab" data-tab="input" aria-selected="false">Input file</button>
+  </div>
+
+  <section class="dv-panel" data-panel="summary" role="tabpanel">
+    <div id="dv-summary"><p class="note">Load an output file to see its summary here.</p></div>
+  </section>
+
+  <section class="dv-panel" data-panel="opt" role="tabpanel" hidden>
+    <p><label>Step <input type="range" id="dv-step" min="0" max="0" step="1" value="0" style="width:16rem"></label> <span id="dv-step-label"></span>
+       <button type="button" id="dv-step-play">Play</button>
+       <button type="button" id="dv-step-edit" title="Put this geometry in the builder (and the input file)">Use this geometry</button></p>
+    <div id="dv-opt-plot" class="dv-plot"></div>
+    <div id="dv-conv"></div>
+  </section>
+
+  <section class="dv-panel" data-panel="vib" role="tabpanel" hidden>
+    <p><label>Amplitude <input type="range" id="dv-amp" min="0.05" max="1" step="0.05" value="0.35"></label>
+       <label>Speed <input type="range" id="dv-speed" min="0.2" max="3" step="0.1" value="1"></label>
+       <label><input type="checkbox" id="dv-arrows" checked> displacement arrows</label>
+       <label><input type="checkbox" id="dv-animate" checked> animate</label>
+       <button type="button" id="dv-vib-stop">Stop</button>
+       <button type="button" id="dv-disp-plus" title="Move the geometry along the selected mode (e.g. to leave an imaginary frequency) and put it in the builder">Displace +</button>
+       <button type="button" id="dv-disp-minus">Displace −</button>
+       <label>by <input type="number" id="dv-disp-amount" value="0.15" min="0.01" max="1" step="0.01" style="width:4.5rem"> Å</label></p>
+    <div id="dv-vib-table" class="dv-scroll"></div>
+  </section>
+
+  <section class="dv-panel" data-panel="spec" role="tabpanel" hidden>
+    <p><label>Spectrum <select id="dv-spec-kind">
+         <option value="ir">IR</option><option value="raman">Raman</option><option value="uvvis">UV-Vis</option><option value="ecd">ECD</option></select></label>
+       <label>Line shape <select id="dv-spec-shape"><option value="auto" selected>automatic</option><option value="lorentzian">Lorentzian</option><option value="gaussian">Gaussian</option></select></label>
+       <label>FWHM <input type="number" id="dv-spec-fwhm" step="any" min="0.001" style="width:5rem"></label> <span id="dv-spec-fwhm-unit">cm⁻¹</span>
+       <label class="dv-vibonly">Frequency scale <input type="number" id="dv-spec-scale" value="1" step="0.001" min="0.5" max="1.5" style="width:5rem"></label>
+       <label class="dv-elonly">Shift (eV) <input type="number" id="dv-spec-shift" value="0" step="0.05" style="width:4.5rem"></label>
+       <label class="dv-elonly">Axis <select id="dv-spec-unit"><option value="nm">wavelength (nm)</option><option value="eV">energy (eV)</option><option value="cm-1">wavenumber (cm⁻¹)</option></select></label>
+       <label class="dv-ramanonly">Raman <select id="dv-raman-mode"><option value="activity">activities</option><option value="intensity">intensities</option></select></label>
+       <label class="dv-ramanonly">laser (nm) <input type="number" id="dv-laser" value="532" min="100" step="1" style="width:5rem"></label></p>
+    <p><label>Range <input type="number" id="dv-spec-min" step="any" placeholder="auto" style="width:5.5rem"></label> to <input type="number" id="dv-spec-max" step="any" placeholder="auto" style="width:5.5rem" aria-label="Range end">
+       <label><input type="checkbox" id="dv-spec-sticks" checked> sticks</label>
+       <label><input type="checkbox" id="dv-spec-all"> all loaded files</label>
+       <label>Experimental spectrum (two columns) <input type="file" id="dv-spec-exp" accept=".txt,.csv,.dat,.asc,.xy"></label>
+       <button type="button" id="dv-spec-csv">Save CSV</button></p>
+    <div id="dv-spec-plot" class="dv-plot"></div>
+    <p class="note">Click a stick to show its vibration or excited state. IR intensities are converted to molar absorptivity with the line shape; UV-Vis and ECD bands follow Gaussian's conventions (ε from f, Δε from the rotatory strength R).</p>
+  </section>
+
+  <section class="dv-panel" data-panel="td" role="tabpanel" hidden>
+    <div id="dv-td-table" class="dv-scroll"></div>
+  </section>
+
+  <section class="dv-panel" data-panel="mo" role="tabpanel" hidden>
+    <p><label>Orbitals from <select id="dv-mo-source"></select></label>
+       <label>Spin <select id="dv-mo-spin"><option value="alpha">α</option><option value="beta">β</option></select></label>
+       <label>Orbital <select id="dv-mo-list" style="min-width:14rem"></select></label>
+       <button type="button" id="dv-mo-show">Show</button>
+       <button type="button" id="dv-mo-dens">Electron density</button>
+       <button type="button" id="dv-mo-spind">Spin density</button>
+       <button type="button" id="dv-mo-hide">Hide surfaces</button></p>
+    <p><label>Isovalue <input type="number" id="dv-iso" value="0.03" step="0.005" min="0.0001" style="width:5.5rem"></label>
+       <label>Grid <select id="dv-grid"><option value="0.3">coarse (fast)</option><option value="0.2" selected>medium</option><option value="0.13">fine</option></select></label>
+       <label>Colors <input type="color" id="dv-col-pos" value="#2f6fd6" aria-label="Positive lobe color"> <input type="color" id="dv-col-neg" value="#d6452f" aria-label="Negative lobe color"></label>
+       <label>Opacity <input type="range" id="dv-opacity" min="0.2" max="1" step="0.05" value="0.8"></label>
+       <button type="button" id="dv-cube-save">Save cube</button></p>
+    <div id="dv-mo-plot" class="dv-plot dv-plot-tall"></div>
+    <p class="note">Click a level to show the orbital. Orbitals need the job's <code>.fchk</code> (<code>formchk name.chk</code>), a Molden file, or an ORCA output run with <code>! PrintBasis PrintMOs</code>; other ORCA and Gaussian outputs list only the orbital energies.</p>
+  </section>
+
+  <section class="dv-panel" data-panel="charges" role="tabpanel" hidden>
+    <p><label>Charges <select id="dv-charge-kind"></select></label>
+       <label><input type="checkbox" id="dv-charge-color" checked> color atoms</label>
+       <label><input type="checkbox" id="dv-charge-labels" checked> labels</label>
+       <label>Color range ± <input type="number" id="dv-charge-range" step="0.05" min="0.01" placeholder="auto" style="width:5rem"></label></p>
+    <div id="dv-charge-table" class="dv-scroll"></div>
+  </section>
+
+  <section class="dv-panel" data-panel="input" role="tabpanel" hidden>
+    <fieldset class="dv-box"><legend>Job</legend>
+      <p><label>Program <select id="dv-in-program"><option value="gaussian">Gaussian</option><option value="orca">ORCA</option></select></label>
+         <label>Job <select id="dv-in-job">
+           <option value="sp">single point</option>
+           <option value="opt">optimization</option>
+           <option value="optfreq" selected>optimization + frequencies</option>
+           <option value="freq">frequencies</option>
+           <option value="ts">transition state + frequencies</option>
+           <option value="irc">IRC</option>
+           <option value="scan">relaxed scan</option>
+           <option value="td">TD-DFT excited states</option>
+           <option value="opt_td">excited-state optimization</option>
+           <option value="nmr">NMR shieldings</option>
+         </select></label>
+         <label><input type="checkbox" id="dv-in-raman"> Raman</label></p>
+      <p><label>Functional <select id="dv-in-func">
+           <option>B3LYP</option><option>PBE0</option><option>TPSSh</option><option>M06-2X</option><option>M06</option><option>M06-L</option>
+           <option>CAM-B3LYP</option><option>wB97X-D</option><option>wB97X-V</option><option>wB97M-V</option><option>B97-D</option><option>BP86</option>
+           <option>PBE</option><option>TPSS</option><option>r2SCAN</option><option>B2PLYP</option><option>HF</option>
+           <option>r2SCAN-3c</option><option>B97-3c</option><option>PBEh-3c</option><option>GFN2-xTB</option></select></label>
+         <label>Basis <select id="dv-in-basis">
+           <option>def2-SVP</option><option selected>def2-TZVP</option><option>def2-TZVPP</option><option>def2-QZVP</option><option>ma-def2-SVP</option><option>ma-def2-TZVP</option>
+           <option>6-31G(d)</option><option>6-31G(d,p)</option><option>6-31+G(d,p)</option><option>6-311G(d,p)</option><option>6-311+G(d,p)</option>
+           <option>cc-pVDZ</option><option>cc-pVTZ</option><option>aug-cc-pVDZ</option><option>aug-cc-pVTZ</option><option>LANL2DZ</option></select></label>
+         <label>Dispersion <select id="dv-in-disp"><option value="D3BJ" selected>D3(BJ)</option><option value="D3">D3(0)</option><option value="D4">D4</option><option value="none">none</option></select></label></p>
+      <p><label>Solvation <select id="dv-in-solv"><option value="none">gas phase</option><option value="pcm">PCM / CPCM</option><option value="smd">SMD</option></select></label>
+         <label>Solvent <select id="dv-in-solvent">
+           <option>Water</option><option>Acetonitrile</option><option>Methanol</option><option>Ethanol</option><option>DMSO</option><option>DMF</option><option>THF</option>
+           <option>Dichloromethane</option><option>Chloroform</option><option>Toluene</option><option>Benzene</option><option>Acetone</option><option>Diethylether</option>
+           <option>Hexane</option><option>Pyridine</option><option>CarbonTetraChloride</option></select></label></p>
+      <p><label>Charge <input type="number" id="dv-in-charge" value="0" step="1" style="width:4rem"></label>
+         <label>Multiplicity <input type="number" id="dv-in-mult" value="1" min="1" step="1" style="width:4rem"></label>
+         <label>Unrestricted <select id="dv-in-unr"><option value="auto">for open shells</option><option value="yes">always</option><option value="no">never</option></select></label>
+         <span id="dv-in-electrons" class="note"></span></p>
+      <p><label>Cores <input type="number" id="dv-in-nprocs" value="8" min="1" step="1" style="width:4rem"></label>
+         <label>Memory (GB) <input type="number" id="dv-in-mem" value="16" min="1" step="1" style="width:4rem"></label>
+         <label>File name <input type="text" id="dv-in-name" value="job" style="width:9rem" spellcheck="false"></label>
+         <label>Title <input type="text" id="dv-in-title" placeholder="a title line" style="width:14rem"></label></p>
+      <p><label>Extra keywords <input type="text" id="dv-in-extra" placeholder="e.g. Int=UltraFine, or SlowConv" style="width:18rem" spellcheck="false"></label></p>
+    </fieldset>
+    <fieldset class="dv-box" id="dv-in-td-box"><legend>Excited states</legend>
+      <p><label><input type="checkbox" id="dv-in-td-on"> add TD-DFT to this job</label>
+         <label>States <input type="number" id="dv-in-nstates" value="10" min="1" step="1" style="width:4rem"></label>
+         <label>Root (to optimize) <input type="number" id="dv-in-root" value="1" min="1" step="1" style="width:4rem"></label>
+         <label>Spin <select id="dv-in-tdspin"><option value="singlets">singlets</option><option value="triplets">triplets</option><option value="both">singlets and triplets</option></select></label>
+         <label><input type="checkbox" id="dv-in-tda"> Tamm–Dancoff (TDA)</label></p>
+    </fieldset>
+    <fieldset class="dv-box"><legend>Constraints and scans</legend>
+      <p><button type="button" id="dv-in-freeze">Freeze selected atoms</button> <button type="button" id="dv-in-unfreeze">Clear frozen</button> <span id="dv-in-frozen" class="note">none frozen</span></p>
+      <p><button type="button" id="dv-in-scan">Scan the selected bond / angle / dihedral</button>
+         <label>steps <input type="number" id="dv-in-scan-n" value="10" min="1" step="1" style="width:4rem"></label>
+         <label>step size <input type="number" id="dv-in-scan-step" value="0.1" step="any" style="width:5rem"></label>
+         <button type="button" id="dv-in-scan-clear">No scan</button> <span id="dv-in-scan-info" class="note"></span></p>
+    </fieldset>
+    <p id="dv-in-warn" class="note dv-warn" role="status"></p>
+    <textarea id="dv-in-text" class="dv-input-text" rows="18" spellcheck="false" aria-label="Input file"></textarea>
+    <p><button type="button" id="dv-in-save">Save input file</button> <button type="button" id="dv-in-copy">Copy</button>
+       <span class="note">The text can be edited before saving; changing an option above writes it afresh.</span></p>
+  </section>
+</div>
+<!-- loaded when the section is opened (public/js/toolloader.js) -->
+<script type="text/x-lazy" data-proofer-ignore data-src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script type="text/x-lazy" data-proofer-ignore data-src="{{ '/public/js/dftview.js' | relative_url }}?v={{ site.time | date: '%s' }}" data-module></script>

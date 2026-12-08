@@ -1,0 +1,1584 @@
+/*
+ * dftview.js - the DFT input builder and output viewer: a 3D molecule builder (draw atoms and bonds, attach groups and
+ * ligands, add hydrogens, clean up, set bond lengths, angles and dihedrals), Gaussian and ORCA input files, and the
+ * results of a calculation (optimization steps, vibrations, IR/Raman/UV-Vis/ECD spectra, excited states, orbitals,
+ * charges). The chemistry runs in Python (public/py/dftweb.py) in a web worker (dftview-worker.js); this file draws.
+ */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { ELEMENTS, SYMBOLS, readCif, readRes, readXyz, readCube, isosurface, fragmentsOf, eigSym } from './molformats.js?v=5';
+
+const $ = id => document.getElementById(id);
+const root = $('dv');
+const view = $('dv-view');
+const tip = $('dv-tip');
+const say = text => { $('dv-status').textContent = text; };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const HARTREE_KCAL = 627.509474;
+
+// ------------------------------------------------------------------ the Python worker
+const client = (() => {
+  let worker = null, nextId = 1;
+  const pending = new Map();
+  function failAll(error) { pending.forEach(p => p.reject(error)); pending.clear(); }
+  function start() {
+    if (worker) return;
+    worker = new Worker(root.dataset.worker);
+    worker.onmessage = event => {
+      const m = event.data;
+      if (m.type === 'status') { say(m.text); return; }
+      if (m.type === 'ready') { say('Python is ready.'); return; }
+      if (m.type === 'error') { failAll(new Error(m.text)); worker = null; return; }
+      const p = pending.get(m.id);
+      if (p && m.type === 'done') { pending.delete(m.id); p.resolve(m.json); }
+    };
+    worker.onerror = event => { failAll(new Error(event.message || 'The Python worker failed.')); };
+    worker.postMessage({ type: 'init', pyodideUrl: root.dataset.pyodide, base: root.dataset.py, version: root.dataset.v || '' });
+  }
+  return {
+    call(cmd, payload) {
+      start();
+      return new Promise((resolve, reject) => {
+        const id = nextId++;
+        pending.set(id, { resolve, reject });
+        worker.postMessage({ type: 'call', id, cmd, payload: JSON.stringify(payload || {}) });
+      }).then(json => {
+        const reply = JSON.parse(json);
+        if (!reply.ok) throw new Error(reply.error);
+        return reply.result;
+      });
+    },
+  };
+})();
+const py = (cmd, payload) => client.call(cmd, payload);
+
+// ------------------------------------------------------------------ three.js
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(window.devicePixelRatio || 1);
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#ffffff');
+const camera = new THREE.OrthographicCamera(-10, 10, 10, -10, -500, 500);
+camera.position.set(0, 0, 50);
+scene.add(camera);
+scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.0);
+keyLight.position.set(-3, 4, 6);
+camera.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0xffffff, 0.5);
+fillLight.position.set(4, -2, 3);
+camera.add(fillLight);
+const molGroup = new THREE.Group(), surfGroup = new THREE.Group(), labelGroup = new THREE.Group();
+const selGroup = new THREE.Group(), arrowGroup = new THREE.Group(), tempGroup = new THREE.Group();
+scene.add(molGroup, surfGroup, labelGroup, selGroup, arrowGroup, tempGroup);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = false;
+controls.zoomToCursor = true;
+controls.enableRotate = false;
+let frameHalf = 8;
+let renderPending = false;
+function requestRender() {
+  if (renderPending) return;
+  renderPending = true;
+  requestAnimationFrame(() => { renderPending = false; renderer.render(scene, camera); });
+}
+controls.addEventListener('change', requestRender);
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  renderer.domElement.style.width = w + 'px';
+  renderer.domElement.style.height = h + 'px';
+  const aspect = w / h;
+  // frameHalf fits the shorter side of the viewer
+  const hx = aspect >= 1 ? frameHalf * aspect : frameHalf, hy = aspect >= 1 ? frameHalf : frameHalf / aspect;
+  camera.left = -hx; camera.right = hx;
+  camera.top = hy; camera.bottom = -hy;
+  camera.updateProjectionMatrix();
+  requestRender();
+}
+new ResizeObserver(resize).observe(view);
+const section = root.closest('details');
+if (section) section.addEventListener('toggle', () => { if (section.open) resize(); });
+
+// rotation: a trackball that follows the pointer (as in the structure viewer); Shift spins in the screen plane
+const rotQ = new THREE.Quaternion(), rotAxis = new THREE.Vector3(), rotOffset = new THREE.Vector3();
+function rotateView(axisCam, angle) {
+  if (!(Math.abs(angle) > 1e-6)) return;
+  rotAxis.copy(axisCam).normalize().applyQuaternion(camera.quaternion);
+  rotQ.setFromAxisAngle(rotAxis, -angle);
+  rotOffset.copy(camera.position).sub(controls.target).applyQuaternion(rotQ);
+  camera.position.copy(controls.target).add(rotOffset);
+  camera.up.applyQuaternion(rotQ);
+  camera.lookAt(controls.target);
+  requestRender();
+}
+
+// ------------------------------------------------------------------ the molecule
+// atoms: [{ el, pos: [x, y, z] }], bonds: [[i, j, order]]
+let mol = { atoms: [], bonds: [] };
+let undoStack = [], redoStack = [];
+let selection = [];
+let mode = 'select', drawElement = 'C', drawOrder = 1;
+let frozen = [];
+let scanDef = null;
+let fragHint = false;
+let atomColors = null;      // per-atom color override (charges)
+let atomLabels = null;      // per-atom text (charges)
+let displaced = null;       // per-atom positions while a vibration plays
+const snapshot = () => JSON.stringify(mol);
+function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 100) undoStack.shift(); redoStack = []; }
+function setMol(m, { undo = true, keepSel = false } = {}) {
+  if (undo) pushUndo();
+  mol = { atoms: m.atoms.map(a => ({ el: a.el, pos: a.pos.slice() })), bonds: m.bonds.map(b => [b[0], b[1], b[2] || 1]) };
+  if (!keepSel) selection = [];
+  selection = selection.filter(i => i < mol.atoms.length);
+  frozen = frozen.filter(i => i < mol.atoms.length);
+  rebuild();
+  inputChanged();
+}
+const packAtoms = () => mol.atoms.map(a => [a.el, a.pos[0], a.pos[1], a.pos[2]]);
+const fromPy = r => ({ atoms: r.atoms.map(a => ({ el: a[0], pos: [a[1], a[2], a[3]] })), bonds: (r.bonds || []).map(b => [b[0], b[1], b[2] || 1]) });
+
+function atomRadius(el) {
+  const e = ELEMENTS[el] || ELEMENTS.X;
+  const style = $('dv-style').value;
+  if (style === 'space') return e.vdw;
+  if (style === 'stick') return 0.12;
+  return el === 'H' ? 0.2 : Math.min(0.42, 0.14 + 0.2 * e.cov);
+}
+const SPHERE = new THREE.SphereGeometry(1, 32, 22);
+const CYL = new THREE.CylinderGeometry(1, 1, 1, 16, 1, false);
+const matCache = new Map();
+function material(color) {
+  if (!matCache.has(color)) matCache.set(color, new THREE.MeshPhongMaterial({ color, shininess: 60, specular: 0x333333 }));
+  return matCache.get(color);
+}
+const colorOf = i => (atomColors && atomColors[i]) || (ELEMENTS[mol.atoms[i].el] || ELEMENTS.X).color;
+let atomMeshes = [], bondMeshes = []; // bondMeshes: { meshes: [[m1, m2], ...], bond index }
+
+function currentPos() { return displaced || mol.atoms.map(a => a.pos); }
+function rebuild() {
+  molGroup.clear(); labelGroup.clear();
+  atomMeshes = []; bondMeshes = [];
+  const style = $('dv-style').value;
+  mol.atoms.forEach((a, i) => {
+    const m = new THREE.Mesh(SPHERE, material(colorOf(i)));
+    const r = atomRadius(a.el);
+    m.scale.set(r, r, r);
+    m.userData.atom = i;
+    molGroup.add(m);
+    atomMeshes.push(m);
+  });
+  if (style !== 'space') {
+    mol.bonds.forEach((b, k) => {
+      const n = b[2] >= 3 ? 3 : b[2] >= 1.5 ? 2 : 1;
+      const parts = [];
+      for (let s = 0; s < n; s++) {
+        const half = [0, 1].map(h => {
+          const m = new THREE.Mesh(CYL, material(colorOf(b[h])));
+          m.userData.bond = k;
+          molGroup.add(m);
+          return m;
+        });
+        parts.push(half);
+      }
+      bondMeshes.push({ parts, k, dashed: b[2] === 1.5 });
+    });
+  }
+  placeAll();
+  rebuildLabels();
+  rebuildSelection();
+  updateLegend();
+}
+function bondOffsetDir(b, P) {
+  const [i, j] = b;
+  const d = new THREE.Vector3().subVectors(new THREE.Vector3(...P[j]), new THREE.Vector3(...P[i])).normalize();
+  // in the plane of a neighbouring atom when there is one, else facing the viewer
+  let ref = null;
+  for (const c of mol.bonds) {
+    const o = c[0] === i && c[1] !== j ? c[1] : c[1] === i && c[0] !== j ? c[0] : c[0] === j && c[1] !== i ? c[1] : c[1] === j && c[0] !== i ? c[0] : -1;
+    if (o >= 0) { ref = new THREE.Vector3(...P[o]).sub(new THREE.Vector3(...P[i])); break; }
+  }
+  if (!ref) ref = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.quaternion).cross(d);
+  const off = ref.sub(d.clone().multiplyScalar(ref.dot(d)));
+  if (off.lengthSq() < 1e-8) off.set(1, 0, 0).cross(d);
+  return off.normalize();
+}
+const UP = new THREE.Vector3(0, 1, 0);
+function placeCyl(m, a, b, r) {
+  const d = new THREE.Vector3().subVectors(b, a);
+  const len = d.length();
+  m.position.copy(a).addScaledVector(d, 0.5);
+  m.quaternion.setFromUnitVectors(UP, d.normalize());
+  m.scale.set(r, len, r);
+}
+function placeAll() {
+  const P = currentPos();
+  atomMeshes.forEach((m, i) => m.position.set(...P[i]));
+  const style = $('dv-style').value;
+  const R = style === 'stick' ? 0.12 : 0.075;
+  bondMeshes.forEach(({ parts, k, dashed }) => {
+    const b = mol.bonds[k];
+    const pa = new THREE.Vector3(...P[b[0]]), pb = new THREE.Vector3(...P[b[1]]);
+    const n = parts.length;
+    const off = n > 1 ? bondOffsetDir(b, P) : null;
+    const r = n === 1 ? R : R * 0.6;
+    const gap = n === 1 ? 0 : 0.13;
+    parts.forEach((half, s) => {
+      const shift = n === 1 ? 0 : n === 2 ? (s === 0 ? -gap / 2 : gap / 2) * 1.6 : (s - 1) * gap * 1.4;
+      const a = pa.clone(), c = pb.clone();
+      if (off) { a.addScaledVector(off, shift); c.addScaledVector(off, shift); }
+      const mid = a.clone().add(c).multiplyScalar(0.5);
+      placeCyl(half[0], a, mid, s === 1 && dashed ? r * 0.55 : r);
+      placeCyl(half[1], mid, c, s === 1 && dashed ? r * 0.55 : r);
+    });
+  });
+  labelGroup.children.forEach(sp => { const i = sp.userData.atom; if (i !== undefined && P[i]) sp.position.set(...P[i]); });
+  selGroup.children.forEach(sp => { const i = sp.userData.atom; if (i !== undefined && P[i]) sp.position.set(...P[i]); });
+  requestRender();
+}
+
+// labels (atom numbers, charges)
+function labelTexture(text, color) {
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d');
+  const font = 'bold 48px Helvetica, Arial, sans-serif';
+  ctx.font = font;
+  const w = Math.ceil(ctx.measureText(text).width) + 16;
+  c.width = w; c.height = 64;
+  ctx.font = font;
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ctx.strokeText(text, 8, 34);
+  ctx.fillStyle = color; ctx.fillText(text, 8, 34);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return { tex, aspect: w / 64 };
+}
+function labelSprite(text, color, height, pos, atom) {
+  const { tex, aspect } = labelTexture(text, color);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true }));
+  sp.scale.set(height * aspect, height, 1);
+  sp.center.set(-0.15, 0.5);
+  sp.position.set(...pos);
+  sp.renderOrder = 10;
+  sp.userData.atom = atom;
+  return sp;
+}
+function rebuildLabels() {
+  labelGroup.clear();
+  const P = currentPos();
+  const nums = $('dv-numbers').checked;
+  mol.atoms.forEach((a, i) => {
+    const parts = [];
+    if (nums) parts.push(a.el + (i + 1));
+    if (atomLabels && atomLabels[i] !== undefined) parts.push(atomLabels[i]);
+    if (parts.length) labelGroup.add(labelSprite(parts.join(' '), '#111', 0.42, P[i], i));
+  });
+}
+function rebuildSelection() {
+  selGroup.clear();
+  const P = currentPos();
+  const ring = new THREE.MeshBasicMaterial({ color: 0xffb000, transparent: true, opacity: 0.45, depthWrite: false });
+  const fz = new THREE.MeshBasicMaterial({ color: 0x3399ff, transparent: true, opacity: 0.35, depthWrite: false });
+  selection.forEach((i, k) => {
+    const m = new THREE.Mesh(SPHERE, ring);
+    const r = atomRadius(mol.atoms[i].el) + 0.12;
+    m.scale.set(r, r, r);
+    m.position.set(...P[i]);
+    m.userData.atom = i;
+    selGroup.add(m);
+    const sp = labelSprite(String(k + 1), '#b36b00', 0.38, P[i], i);
+    sp.center.set(1.3, -0.3);
+    selGroup.add(sp);
+  });
+  frozen.forEach(i => {
+    if (!mol.atoms[i]) return;
+    const m = new THREE.Mesh(SPHERE, fz);
+    const r = atomRadius(mol.atoms[i].el) + 0.06;
+    m.scale.set(r, r, r);
+    m.position.set(...P[i]);
+    m.userData.atom = i;
+    selGroup.add(m);
+  });
+  showMeasure();
+  requestRender();
+}
+function updateLegend() {
+  const n = mol.atoms.length;
+  if (!n) { $('dv-legend').textContent = ''; return; }
+  const count = {};
+  mol.atoms.forEach(a => { count[a.el] = (count[a.el] || 0) + 1; });
+  const keys = Object.keys(count).sort();
+  const order = count.C ? ['C', 'H'].filter(k => count[k]).concat(keys.filter(k => k !== 'C' && k !== 'H')) : keys;
+  $('dv-legend').innerHTML = order.map(k => k + (count[k] > 1 ? '<sub>' + count[k] + '</sub>' : '')).join('') + ` · ${n} atoms`;
+}
+
+function fitView(keepDirection) {
+  const P = mol.atoms.map(a => a.pos);
+  if (!P.length) { controls.target.set(0, 0, 0); frameHalf = 5; camera.zoom = 1; camera.updateProjectionMatrix(); resize(); return; }
+  const c = [0, 1, 2].map(k => P.reduce((s, p) => s + p[k], 0) / P.length);
+  let R = 0;
+  P.forEach(p => { R = Math.max(R, Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2])); });
+  frameHalf = Math.max(R + 1.8, 4);
+  const target = new THREE.Vector3(...c);
+  let dir = camera.position.clone().sub(controls.target).normalize();
+  let up = camera.up.clone();
+  if (!keepDirection && P.length > 2) {
+    const cov = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    P.forEach(p => { const d = [p[0] - c[0], p[1] - c[1], p[2] - c[2]]; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) cov[i * 3 + j] += d[i] * d[j]; });
+    const e = eigSym(cov);
+    const order = [0, 1, 2].sort((x, y) => e.values[x] - e.values[y]);
+    dir = new THREE.Vector3(...e.vectors[order[0]]).normalize();
+    up = new THREE.Vector3(...e.vectors[order[1]]);
+    up.addScaledVector(dir, -up.dot(dir)).normalize();
+  }
+  controls.target.copy(target);
+  camera.position.copy(target).addScaledVector(dir, 50);
+  camera.up.copy(up);
+  camera.lookAt(target);
+  camera.zoom = 1;
+  camera.updateProjectionMatrix();
+  resize();
+}
+
+// ------------------------------------------------------------------ picking and the mouse
+const raycaster = new THREE.Raycaster();
+function ndc(e) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  return new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+}
+function pick(e) {
+  raycaster.setFromCamera(ndc(e), camera);
+  const hit = raycaster.intersectObjects(molGroup.children, false)[0];
+  if (!hit) return null;
+  if (hit.object.userData.atom !== undefined) return { atom: hit.object.userData.atom };
+  if (hit.object.userData.bond !== undefined) return { bond: hit.object.userData.bond };
+  return null;
+}
+function planePoint(e, through) {
+  raycaster.setFromCamera(ndc(e), camera);
+  const n = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.quaternion);
+  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, through || controls.target);
+  const p = new THREE.Vector3();
+  raycaster.ray.intersectPlane(plane, p);
+  return [p.x, p.y, p.z];
+}
+
+let gesture = null; // { x, y, kind: 'rotate' | 'bond', from, roll }
+const pointers = new Set();
+renderer.domElement.addEventListener('pointerdown', e => {
+  pointers.add(e.pointerId);
+  const plain = e.pointerType === 'touch' || (e.button === 0 && !e.ctrlKey && !e.metaKey);
+  if (!plain || pointers.size > 1) { gesture = null; return; }
+  const hit = mode === 'draw' ? pick(e) : null;
+  if (hit && hit.atom !== undefined && !e.shiftKey) {
+    gesture = { x: e.clientX, y: e.clientY, kind: 'bond', from: hit.atom, moved: false };
+    controls.enabled = false;
+  } else {
+    gesture = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, kind: 'rotate', roll: e.shiftKey };
+  }
+});
+renderer.domElement.addEventListener('pointermove', e => {
+  if (gesture && pointers.has(e.pointerId)) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (gesture.kind === 'rotate') {
+      const size = Math.min(rect.width, rect.height) || 1;
+      const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
+      if (!dx && !dy) return;
+      if (gesture.roll || e.shiftKey) {
+        const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+        let a = Math.atan2(e.clientY - cy, e.clientX - cx) - Math.atan2(gesture.y - cy, gesture.x - cx);
+        if (a > Math.PI) a -= 2 * Math.PI; else if (a < -Math.PI) a += 2 * Math.PI;
+        rotateView(new THREE.Vector3(0, 0, 1), -a);
+      } else rotateView(new THREE.Vector3(dy, dx, 0), Math.hypot(dx, dy) / size * Math.PI);
+      gesture.x = e.clientX; gesture.y = e.clientY;
+      return;
+    }
+    if (Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) > 5) gesture.moved = true;
+    if (gesture.moved) { // rubber band from the atom
+      tempGroup.clear();
+      const a = new THREE.Vector3(...mol.atoms[gesture.from].pos);
+      const target = pick(e);
+      const b = target && target.atom !== undefined ? new THREE.Vector3(...mol.atoms[target.atom].pos) : new THREE.Vector3(...planePoint(e, a));
+      const g = new THREE.BufferGeometry().setFromPoints([a, b]);
+      const line = new THREE.Line(g, new THREE.LineDashedMaterial({ color: 0xc4520a, dashSize: 0.15, gapSize: 0.08, depthTest: false }));
+      line.computeLineDistances();
+      line.renderOrder = 11;
+      tempGroup.add(line);
+      requestRender();
+    }
+    return;
+  }
+  hover(e);
+});
+renderer.domElement.addEventListener('pointerup', e => {
+  pointers.delete(e.pointerId);
+  const g = gesture;
+  gesture = null;
+  controls.enabled = true;
+  tempGroup.clear(); requestRender();
+  if (!g) return;
+  if (g.kind === 'bond') {
+    const hit = pick(e);
+    if (!g.moved) { clickAtom(g.from, e); return; }
+    if (hit && hit.atom !== undefined && hit.atom !== g.from) { makeBond(g.from, hit.atom); return; }
+    if (!hit) { // a new atom where the pointer was let go, bonded to the first
+      const p = planePoint(e, new THREE.Vector3(...mol.atoms[g.from].pos));
+      const a = mol.atoms[g.from].pos;
+      const d = Math.hypot(p[0] - a[0], p[1] - a[1], p[2] - a[2]) || 1;
+      const L = ((ELEMENTS[mol.atoms[g.from].el] || ELEMENTS.X).cov + (ELEMENTS[drawElement] || ELEMENTS.X).cov) * (drawOrder === 2 ? 0.875 : drawOrder === 3 ? 0.785 : 1);
+      const pos = [0, 1, 2].map(k => a[k] + (p[k] - a[k]) / d * L);
+      pushUndo();
+      mol.atoms.push({ el: drawElement, pos });
+      mol.bonds.push([g.from, mol.atoms.length - 1, drawOrder]);
+      afterEdit();
+    }
+    return;
+  }
+  if (Math.hypot(e.clientX - g.sx, e.clientY - g.sy) > 5) return; // a rotation, not a click
+  const hit = pick(e);
+  if (hit && hit.atom !== undefined) clickAtom(hit.atom, e);
+  else if (hit && hit.bond !== undefined) clickBond(hit.bond, e);
+  else clickEmpty(e);
+});
+renderer.domElement.addEventListener('pointercancel', e => { pointers.delete(e.pointerId); gesture = null; controls.enabled = true; });
+renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+renderer.domElement.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
+let hoverAt = 0;
+function hover(e) {
+  if (e.buttons) { tip.style.display = 'none'; return; }
+  const now = performance.now();
+  if (now - hoverAt < 40) return;
+  hoverAt = now;
+  const hit = pick(e);
+  if (!hit) { tip.style.display = 'none'; return; }
+  let text;
+  if (hit.atom !== undefined) {
+    const a = mol.atoms[hit.atom];
+    text = `${a.el}${hit.atom + 1}`;
+    if (atomLabels && atomLabels[hit.atom] !== undefined) text += ' · ' + atomLabels[hit.atom];
+  } else {
+    const b = mol.bonds[hit.bond];
+    const p = mol.atoms[b[0]].pos, q = mol.atoms[b[1]].pos;
+    text = `${mol.atoms[b[0]].el}${b[0] + 1}–${mol.atoms[b[1]].el}${b[1] + 1} ${Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]).toFixed(3)} Å · order ${b[2]}`;
+  }
+  const rect = view.getBoundingClientRect();
+  tip.textContent = text;
+  tip.style.left = (e.clientX - rect.left + 12) + 'px';
+  tip.style.top = (e.clientY - rect.top + 12) + 'px';
+  tip.style.display = 'block';
+}
+
+function afterEdit(keepSel) {
+  if (!keepSel) selection = selection.filter(i => i < mol.atoms.length);
+  stopVibration();
+  atomColors = null; atomLabels = null;
+  rebuild();
+  inputChanged();
+}
+async function busy(text, fn) {
+  say(text);
+  try { const r = await fn(); return r; } catch (err) { say('Error: ' + err.message); throw err; }
+}
+async function applyPy(cmd, payload, message) {
+  const r = await busy(message || 'Working…', () => py(cmd, Object.assign({ atoms: packAtoms(), bonds: mol.bonds }, payload)));
+  pushUndo();
+  const m = fromPy(r);
+  mol = m;
+  afterEdit();
+  keepInView();
+  return r;
+}
+// zoom out (keeping the direction) when atoms leave the view; zoom in when a small molecule is lost in it
+function keepInView() {
+  if (!mol.atoms.length) return;
+  const w = renderer.domElement.clientWidth || 1, h = renderer.domElement.clientHeight || 1;
+  let out = false, ext = 0;
+  const c = controls.target;
+  mol.atoms.forEach(a => {
+    const v = new THREE.Vector3(...a.pos).project(camera);
+    if (Math.abs(v.x) > 0.92 || Math.abs(v.y) > 0.92) out = true;
+    ext = Math.max(ext, Math.hypot(a.pos[0] - c.x, a.pos[1] - c.y, a.pos[2] - c.z));
+  });
+  const half = frameHalf / camera.zoom * Math.min(1, w / h);
+  if (out || (mol.atoms.length > 3 && ext < half * 0.25)) fitView(true);
+}
+function clickAtom(i, e) {
+  if (mode === 'select') {
+    const at = selection.indexOf(i);
+    if (at >= 0) selection.splice(at, 1);
+    else { if (selection.length >= 4) selection = []; selection.push(i); }
+    rebuildSelection();
+    return;
+  }
+  if (mode === 'delete') { deleteAtoms([i]); return; }
+  if (mode === 'draw') {
+    if (e.shiftKey || e.altKey) { // change the element
+      if (mol.atoms[i].el === drawElement) return;
+      pushUndo(); mol.atoms[i].el = drawElement; afterEdit(true); return;
+    }
+    applyPy('attach', { at: i, element: drawElement, order: drawOrder }, 'Adding ' + drawElement + '…').then(() => say(`Added ${drawElement}${mol.atoms.length}.`)).catch(() => {});
+    return;
+  }
+  if (mode === 'fragment') {
+    const name = $('dv-fragment').value;
+    applyPy('fragment', { at: i, name }, 'Attaching ' + name + '…').then(() => say(`Attached ${$('dv-fragment').selectedOptions[0].textContent}.`)).catch(() => {});
+  }
+}
+function clickBond(k, e) {
+  if (mode === 'delete') { pushUndo(); mol.bonds.splice(k, 1); afterEdit(); return; }
+  if (mode === 'draw') {
+    pushUndo();
+    const b = mol.bonds[k];
+    b[2] = b[2] >= 3 ? 1 : b[2] >= 2 ? 3 : b[2] === 1.5 ? 2 : 2;
+    afterEdit(true);
+    say(`Bond order ${b[2]}.`);
+    return;
+  }
+  if (mode === 'select') { // select both atoms
+    const b = mol.bonds[k];
+    selection = [b[0], b[1]];
+    rebuildSelection();
+  }
+}
+function clickEmpty(e) {
+  if (mode === 'draw') {
+    pushUndo();
+    mol.atoms.push({ el: drawElement, pos: planePoint(e) });
+    afterEdit();
+    if (mol.atoms.length === 1) say('Click the atom to add bonded atoms, or drag from it.');
+    return;
+  }
+  if (mode === 'fragment') {
+    const name = $('dv-fragment').value;
+    applyPy('fragment', { at: null, name, pos: planePoint(e) }, 'Placing ' + name + '…').catch(() => {});
+    return;
+  }
+  if (mode === 'select' && selection.length) { selection = []; rebuildSelection(); }
+}
+function makeBond(i, j) {
+  pushUndo();
+  const k = mol.bonds.findIndex(b => (b[0] === i && b[1] === j) || (b[0] === j && b[1] === i));
+  if (k >= 0) mol.bonds[k][2] = drawOrder; else mol.bonds.push([i, j, drawOrder]);
+  afterEdit(true);
+}
+function deleteAtoms(list) {
+  if (!list.length) return;
+  pushUndo();
+  const gone = new Set(list);
+  const map = [];
+  let n = 0;
+  mol.atoms.forEach((_, i) => { map[i] = gone.has(i) ? -1 : n++; });
+  mol.atoms = mol.atoms.filter((_, i) => !gone.has(i));
+  mol.bonds = mol.bonds.filter(b => !gone.has(b[0]) && !gone.has(b[1])).map(b => [map[b[0]], map[b[1]], b[2]]);
+  selection = selection.filter(i => !gone.has(i)).map(i => map[i]);
+  frozen = frozen.filter(i => !gone.has(i)).map(i => map[i]);
+  afterEdit(true);
+}
+
+// ------------------------------------------------------------------ measurements
+const vsub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const vdot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const vcross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const vnorm = a => Math.hypot(a[0], a[1], a[2]);
+function measure(sel, P = mol.atoms.map(a => a.pos)) {
+  const p = sel.map(i => P[i]);
+  if (sel.length === 2) return vnorm(vsub(p[1], p[0]));
+  if (sel.length === 3) { const u = vsub(p[0], p[1]), v = vsub(p[2], p[1]); return Math.acos(Math.max(-1, Math.min(1, vdot(u, v) / vnorm(u) / vnorm(v)))) * 180 / Math.PI; }
+  const b0 = vsub(p[0], p[1]), b1 = vsub(p[2], p[1]), b2 = vsub(p[3], p[2]);
+  const n1 = vcross(b0, b1), n2 = vcross(b1, b2);
+  const m1 = vcross(n1, b1.map(v => v / vnorm(b1)));
+  return -Math.atan2(vdot(m1, n2), vdot(n1, n2)) * 180 / Math.PI;
+}
+const atomName = i => mol.atoms[i].el + (i + 1);
+function showMeasure() {
+  const out = $('dv-measure');
+  out.replaceChildren();
+  if (selection.length < 2) {
+    out.textContent = selection.length === 1 ? `Selected ${atomName(selection[0])}. Select 2, 3 or 4 atoms to measure and set a bond length, angle or dihedral.` : '';
+    return;
+  }
+  const kind = ['', '', 'Distance', 'Angle', 'Dihedral'][selection.length];
+  const unit = selection.length === 2 ? 'Å' : '°';
+  const v = measure(selection);
+  out.append(`${kind} ${selection.map(atomName).join('–')}: ${v.toFixed(selection.length === 2 ? 3 : 1)} ${unit}  `);
+  const input = document.createElement('input');
+  input.type = 'number'; input.step = 'any'; input.value = v.toFixed(selection.length === 2 ? 3 : 1);
+  input.style.width = '6rem';
+  input.setAttribute('aria-label', 'New value');
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.textContent = 'Set';
+  btn.title = 'Moves the part of the molecule on the side of the last selected atom';
+  const go = () => {
+    const val = parseFloat(input.value);
+    if (!Number.isFinite(val)) return;
+    const sel = selection.slice();
+    applyPy('setgeom', { sel, value: val }, 'Setting ' + kind.toLowerCase() + '…').then(() => { selection = sel; rebuildSelection(); say(`${kind} set to ${val} ${unit}.`); }).catch(() => {});
+  };
+  btn.addEventListener('click', go);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  out.append(input, ' ', btn);
+}
+
+// ------------------------------------------------------------------ toolbar
+const COMMON = ['H', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Br', 'I', 'B'];
+COMMON.forEach(el => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'dv-el'; b.textContent = el; b.dataset.el = el;
+  b.style.setProperty('--el', (ELEMENTS[el] || ELEMENTS.X).color);
+  b.addEventListener('click', () => setElement(el));
+  $('dv-elements').appendChild(b);
+});
+SYMBOLS.forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; $('dv-element').appendChild(o); });
+$('dv-element').addEventListener('change', () => setElement($('dv-element').value));
+function setElement(el) {
+  drawElement = el;
+  $('dv-element').value = el;
+  root.querySelectorAll('.dv-el').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.el === el)));
+  if (mode !== 'draw') setMode('draw');
+}
+function setMode(m) {
+  mode = m;
+  root.querySelectorAll('.dv-mode').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+  view.dataset.mode = m;
+  const hints = {
+    select: 'Select: click atoms to measure them; drag to rotate.',
+    draw: `Draw ${drawElement}: click empty space for a new atom, click an atom to bond a new one to it, drag from atom to atom for a bond, click a bond to change its order, Shift-click an atom to make it ${drawElement}.`,
+    fragment: 'Fragment: click an atom to attach the chosen group (a hydrogen is replaced), or empty space to place it alone.',
+    delete: 'Delete: click an atom or a bond.',
+  };
+  say(hints[m]);
+}
+root.querySelectorAll('.dv-mode').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+root.querySelectorAll('.dv-order').forEach(b => b.addEventListener('click', () => {
+  drawOrder = +b.dataset.order;
+  root.querySelectorAll('.dv-order').forEach(c => c.setAttribute('aria-pressed', String(c === b)));
+  if (mode !== 'draw') setMode('draw');
+}));
+setElement('C'); setMode('select');
+$('dv-fragment').addEventListener('change', () => { if (mode !== 'fragment') setMode('fragment'); });
+$('dv-addh').addEventListener('click', () => {
+  if (!mol.atoms.length) return;
+  applyPy('addh', {}, 'Adding hydrogens…').then(r => say(`Added ${r.added} hydrogen${r.added === 1 ? '' : 's'}.`)).catch(() => {});
+});
+$('dv-clean').addEventListener('click', () => {
+  if (mol.atoms.length < 2) return;
+  const fixed = $('dv-fix-sel').checked ? selection.slice() : [];
+  applyPy('clean', { fixed }, 'Cleaning up the geometry…').then(() => say('Geometry cleaned up (a quick force field: check it, then optimize with DFT).')).catch(() => {});
+});
+function undo() {
+  if (!undoStack.length) return;
+  redoStack.push(snapshot());
+  mol = JSON.parse(undoStack.pop());
+  afterEdit();
+}
+function redo() {
+  if (!redoStack.length) return;
+  undoStack.push(snapshot());
+  mol = JSON.parse(redoStack.pop());
+  afterEdit();
+}
+$('dv-undo').addEventListener('click', undo);
+$('dv-redo').addEventListener('click', redo);
+$('dv-clear').addEventListener('click', () => { setMol({ atoms: [], bonds: [] }); clearSurfaces(); fitView(); setMode('draw'); });
+$('dv-fit').addEventListener('click', () => fitView(true));
+$('dv-style').addEventListener('change', rebuild);
+$('dv-numbers').addEventListener('change', () => { rebuildLabels(); requestRender(); });
+document.addEventListener('keydown', e => {
+  if (!section || !section.open) return;
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+  const r = view.getBoundingClientRect();
+  if (r.bottom < 0 || r.top > window.innerHeight) return; // the viewer is off screen
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((e.key === 'Delete' || e.key === 'Backspace') && selection.length) { e.preventDefault(); deleteAtoms(selection.slice()); return; }
+  const m = { s: 'select', d: 'draw', f: 'fragment', x: 'delete' }[e.key.toLowerCase()];
+  if (m) setMode(m);
+});
+
+// SMILES, structure viewer, xyz and PNG
+$('dv-smiles-go').addEventListener('click', async () => {
+  const smiles = $('dv-smiles').value.trim();
+  if (!smiles) return;
+  try {
+    const r = await busy('Building from SMILES…', () => py('smiles', { smiles }));
+    setMol(fromPy(r));
+    $('dv-in-charge').value = r.charge; $('dv-in-mult').value = r.mult;
+    clearSurfaces(); fitView();
+    say(`Built ${smiles}: ${r.atoms.length} atoms (a quick force-field geometry${r.note ? '; ' + r.note : ''}).`);
+  } catch (e) { /* said */ }
+});
+$('dv-smiles').addEventListener('keydown', e => { if (e.key === 'Enter') $('dv-smiles-go').click(); });
+$('dv-from-viewer').addEventListener('click', () => {
+  const s = window.__molview && window.__molview.structure;
+  if (!s) { say('Open a structure in the crystal structure viewer first.'); return; }
+  loadStructure(s, 'structure viewer');
+});
+$('dv-keep-frag').addEventListener('click', () => {
+  const frags = fragmentsOf(mol.atoms.map(a => ({ el: a.el, pos: a.pos })), mol.bonds);
+  if (frags.length < 2) return;
+  const keep = new Set(frags[0].atoms);
+  deleteAtoms(mol.atoms.map((_, i) => i).filter(i => !keep.has(i)));
+  $('dv-keep-frag').style.display = 'none';
+  fitView(true);
+});
+function download(blob, name) {
+  if (window.FigureExport && window.FigureExport.download) { window.FigureExport.download(blob, name); return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const baseName = () => ($('dv-in-name').value || 'molecule').replace(/[^\w.-]+/g, '_');
+function xyzText(atoms, title) {
+  return `${atoms.length}\n${title || ''}\n` + atoms.map(a => `${a.el.padEnd(2)} ${a.pos.map(v => v.toFixed(8).padStart(14)).join(' ')}`).join('\n') + '\n';
+}
+$('dv-save-xyz').addEventListener('click', () => {
+  if (!mol.atoms.length) return;
+  download(new Blob([xyzText(mol.atoms, current ? current.name : 'built with the DFT tool')], { type: 'chemical/x-xyz' }), baseName() + '.xyz');
+});
+$('dv-save-png').addEventListener('click', () => {
+  renderer.render(scene, camera);
+  renderer.domElement.toBlob(b => download(b, baseName() + '.png'), 'image/png');
+});
+
+// ------------------------------------------------------------------ files
+let files = [];       // { name, data (from Python) }
+let current = null;
+let cubes = [];       // { name, cube }
+let firstUse = true;
+function stem(name) { return name.replace(/\.(log|out|fchk|fch|molden|molden\.input|gjf|com|inp|xyz|trj)$/i, '').toLowerCase(); }
+
+$('dv-files').addEventListener('change', async e => {
+  const list = Array.from(e.target.files || []);
+  e.target.value = '';
+  if (list.length) await loadFiles(list);
+});
+async function loadFiles(list) {
+  // structures and outputs first, fchk/molden next, cubes last (they go on top of the geometry)
+  const rank = f => /\.(cube?|cub)$/i.test(f.name) ? 2 : /\.(fchk|fch|molden)$/i.test(f.name) ? 1 : 0;
+  list.sort((a, b) => rank(a) - rank(b));
+  let shown = null;
+  for (const f of list) {
+    try {
+      const text = await f.text();
+      const low = f.name.toLowerCase();
+      if (/\.(cube?|cub)$/.test(low)) { addCube(f.name, readCube(text)); continue; }
+      if (/\.(cif)$/.test(low) || /\.(res|ins)$/.test(low)) {
+        const s = /\.cif$/.test(low) ? readCif(text, { grow: true }) : readRes(text, { grow: true });
+        loadStructure(s, f.name);
+        continue;
+      }
+      if (/\.xyz$/.test(low) && (text.match(/^\s*\d+\s*$/gm) || []).length < 2) {
+        loadStructure(readXyz(text), f.name);
+        continue;
+      }
+      const d = await busy(`Reading ${f.name}…`, () => py('read', { name: f.name, text }));
+      files = files.filter(x => x.name !== f.name);
+      const file = { name: f.name, data: d };
+      files.push(file);
+      if (!shown || (shown.data.orbitals && !d.orbitals)) shown = file; // the first output loaded
+    } catch (err) {
+      say(`${f.name}: ${err.message}`);
+    }
+  }
+  renderFileList();
+  if (shown) showFile(shown);
+}
+function loadStructure(s, name) {
+  const atoms = s.atoms.map(a => ({ el: a.el, pos: a.pos.slice() }));
+  setMol({ atoms, bonds: s.bonds.map(b => [b[0], b[1], 1]) });
+  clearSurfaces();
+  fitView();
+  const frags = fragmentsOf(s.atoms.map(a => ({ el: a.el, pos: a.pos })), s.bonds);
+  $('dv-keep-frag').style.display = frags.length > 1 ? '' : 'none';
+  say(`${name}: ${atoms.length} atoms${frags.length > 1 ? `, ${frags.length} molecules or ions (keep only the largest with the button below)` : ''}. Bond orders are single: set double bonds in Draw mode before adding hydrogens.`);
+  // bond orders from the lengths, in the background
+  py('bonds', { atoms: packAtoms() }).then(r => {
+    if (mol.atoms.length !== atoms.length) return;
+    mol.bonds = r.bonds.map(b => [b[0], b[1], b[2]]);
+    rebuild();
+    say(`${name}: ${atoms.length} atoms; bond orders estimated from the bond lengths (click a bond in Draw mode to change one).`);
+  }).catch(() => {});
+}
+function addCube(name, cube) {
+  cubes = cubes.filter(c => c.name !== name);
+  cubes.push({ name, cube });
+  if (!mol.atoms.length && cube.atoms.length) {
+    setMol({ atoms: cube.atoms.map(a => ({ el: a.el, pos: a.pos })), bonds: [] });
+    py('bonds', { atoms: packAtoms() }).then(r => { mol.bonds = r.bonds; rebuild(); }).catch(() => {});
+    fitView();
+  }
+  const dens = cube.min >= -1e-6;
+  shownCube = { cube, name, density: dens };
+  if (dens && parseFloat($('dv-iso').value) > 0.02) $('dv-iso').value = 0.002;
+  drawSurfaces();
+  renderFileList();
+  say(`${name}: ${cube.n.join(' × ')} grid${dens ? ' (positive everywhere: shown as a density)' : ''}.`);
+}
+function renderFileList() {
+  const box = $('dv-filelist');
+  box.replaceChildren();
+  files.forEach(f => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'dv-file';
+    b.setAttribute('aria-pressed', String(f === current));
+    const d = f.data;
+    const tags = [];
+    if (d.opt) tags.push('opt');
+    if (d.freq) tags.push('freq' + (d.freq.nimag ? ` (${d.freq.nimag} imag.)` : ''));
+    if (d.td) tags.push('TD');
+    if (d.orbitals) tags.push('orbitals');
+    b.innerHTML = `<b>${esc(f.name)}</b> <span>${esc(d.program)}${tags.length ? ' · ' + tags.join(', ') : ''}</span>`;
+    b.addEventListener('click', () => showFile(f));
+    const x = document.createElement('button');
+    x.type = 'button'; x.className = 'dv-file-x'; x.textContent = '×'; x.title = 'Remove ' + f.name; x.setAttribute('aria-label', 'Remove ' + f.name);
+    x.addEventListener('click', () => {
+      files = files.filter(g => g !== f);
+      py('forget', { names: [f.name] }).catch(() => {});
+      if (current === f) { current = null; if (files.length) showFile(files[files.length - 1]); else showFile(null); }
+      renderFileList();
+    });
+    const wrap = document.createElement('span');
+    wrap.className = 'dv-file-wrap';
+    wrap.append(b, x);
+    box.appendChild(wrap);
+  });
+  cubes.forEach(c => {
+    const s = document.createElement('span');
+    s.className = 'dv-file-wrap';
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'dv-file';
+    b.innerHTML = `<b>${esc(c.name)}</b> <span>cube</span>`;
+    b.addEventListener('click', () => { shownCube = { cube: c.cube, name: c.name, density: c.cube.min >= -1e-6 }; drawSurfaces(); });
+    s.append(b);
+    box.appendChild(s);
+  });
+}
+
+// ------------------------------------------------------------------ showing a file
+function showFile(f) {
+  stopVibration();
+  current = f;
+  renderFileList();
+  atomColors = null; atomLabels = null;
+  if (!f) { renderAll(); return; }
+  const d = f.data;
+  const last = d.steps.length - 1;
+  stepTo(last, false);
+  fitView();
+  if (d.charge !== null && d.charge !== undefined) $('dv-in-charge').value = d.charge;
+  if (d.mult) $('dv-in-mult').value = d.mult;
+  if (d.program === 'ORCA' || d.program === 'ORCA input') $('dv-in-program').value = 'orca';
+  else if (/Gaussian/.test(d.program)) $('dv-in-program').value = 'gaussian';
+  $('dv-in-name').value = f.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '_') + '_new';
+  clearSurfaces();
+  renderAll();
+  // open the most useful panel on first use
+  if (firstUse) {
+    firstUse = false;
+    selectTab(d.td ? 'td' : d.freq ? 'vib' : d.steps.length > 1 ? 'opt' : 'summary');
+  } else if (!panelHasData(currentTab)) selectTab('summary');
+  say(`${f.name}: ${d.program} ${d.version || ''}${d.warnings.length ? ' · ' + d.warnings.join(' ') : ''}`);
+}
+function panelHasData(tab) {
+  const d = current && current.data;
+  if (!d) return tab === 'input' || tab === 'summary';
+  return { summary: true, opt: d.steps.length > 1, vib: !!d.freq, spec: !!(d.freq || d.td), td: !!d.td, mo: !!(d.mos || orbitalSources().length), charges: Object.keys(d.charges || {}).length > 0, input: true }[tab];
+}
+function stepTo(k, undo = true) {
+  const d = current.data;
+  const st = d.steps[k];
+  const atoms = st.elements.map((el, i) => ({ el, pos: st.xyz[i] }));
+  let bonds = current.bonds || (d.steps[d.steps.length - 1].bonds || []).map(b => [b[0], b[1], 1]);
+  if (!bonds.length || bonds.some(b => b[0] >= atoms.length || b[1] >= atoms.length)) bonds = [];
+  const same = mol.atoms.length === atoms.length && mol.atoms.every((a, i) => a.el === atoms[i].el);
+  setMol({ atoms, bonds }, { undo, keepSel: same });
+  if (!current.bonds && atoms.length) { // bond orders from the bond lengths of the last geometry, once per file
+    const f = current, last = d.steps[d.steps.length - 1];
+    py('bonds', { atoms: last.elements.map((el, i) => [el, ...last.xyz[i]]) }).then(r => {
+      f.bonds = r.bonds;
+      if (current === f && mol.atoms.length === last.elements.length) { mol.bonds = r.bonds.map(b => b.slice()); rebuild(); }
+    }).catch(() => {});
+  }
+  $('dv-step').value = k;
+  $('dv-step-label').textContent = `${k + 1} of ${d.steps.length}` + (st.energy !== null && st.energy !== undefined ? ` · E = ${st.energy.toFixed(6)} Eh` : '');
+  renderConv(st);
+}
+function renderAll() {
+  renderSummary(); renderOpt(); renderVib(); renderSpectrum(); renderTd(); renderMo(); renderCharges();
+  root.querySelectorAll('.dv-tabs [role=tab]').forEach(t => t.classList.toggle('dv-empty', !panelHasData(t.dataset.tab)));
+}
+
+// tabs
+let currentTab = 'summary';
+function selectTab(tab) {
+  currentTab = tab;
+  root.querySelectorAll('.dv-tabs [role=tab]').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
+  root.querySelectorAll('.dv-panel').forEach(p => { p.hidden = p.dataset.panel !== tab; });
+  if (tab !== 'vib') stopVibration();
+  if (tab === 'charges') applyCharges(); else if (atomColors || atomLabels) { atomColors = null; atomLabels = null; rebuild(); }
+  if (tab === 'input') inputChanged(true);
+  if (tab === 'spec') renderSpectrum();
+  if (tab === 'opt') renderOpt();
+  if (tab === 'mo') renderMo();
+  window.dispatchEvent(new Event('resize')); // Plotly sizes plots that were hidden
+}
+root.querySelectorAll('.dv-tabs [role=tab]').forEach(t => t.addEventListener('click', () => selectTab(t.dataset.tab)));
+
+// summary
+function renderSummary() {
+  const box = $('dv-summary');
+  if (!current) { box.innerHTML = '<p class="note">Load an output file to see its summary here.</p>'; return; }
+  const d = current.data;
+  const rows = [];
+  const add = (k, v) => { if (v !== null && v !== undefined && v !== '') rows.push(`<tr><th>${k}</th><td>${v}</td></tr>`); };
+  add('Program', esc(`${d.program} ${d.version || ''}`));
+  add('Route / keywords', d.route ? `<code>${esc(d.route)}</code>` : '');
+  add('Charge, multiplicity', d.charge !== null ? `${d.charge}, ${d.mult}` : '');
+  add('Atoms', d.elements.length);
+  const E = d.energies.length ? d.energies[d.energies.length - 1] : null;
+  add('Final energy', E !== null ? `${E.toFixed(8)} Eh` : '');
+  if (d.opt) add('Optimization', d.opt.converged ? `converged in ${d.steps.length} step${d.steps.length > 1 ? 's' : ''}` : '<span class="dv-bad">not converged</span>');
+  if (d.freq) add('Frequencies', `${d.freq.freqs.length} modes, ${d.freq.nimag ? `<span class="dv-bad">${d.freq.nimag} imaginary</span>` : 'no imaginary frequencies'} (lowest ${d.freq.freqs[0].toFixed(1)} cm⁻¹)`);
+  const th = d.thermo;
+  if (th) {
+    if (th.T) add('Temperature', `${th.T} K`);
+    if (th.zpe !== undefined) add('Zero-point energy', `${th.zpe.toFixed(6)} Eh (${(th.zpe * HARTREE_KCAL).toFixed(2)} kcal/mol)`);
+    if (th.H !== undefined) add('Enthalpy H', `${th.H.toFixed(6)} Eh`);
+    if (th.G !== undefined) add('Gibbs free energy G', `${th.G.toFixed(6)} Eh`);
+  }
+  if (d.mos) {
+    const m = d.mos;
+    const ho = m.alpha[m.nocc_a - 1], lu = m.alpha[m.nocc_a];
+    add('HOMO, LUMO (α)', `${ho !== undefined ? ho.toFixed(3) : '?'} eV, ${lu !== undefined ? lu.toFixed(3) : '?'} eV${m.gap ? ` · gap ${m.gap.toFixed(3)} eV` : ''}`);
+    if (m.beta) add('HOMO, LUMO (β)', `${(m.beta[m.nocc_b - 1] ?? NaN).toFixed(3)} eV, ${(m.beta[m.nocc_b] ?? NaN).toFixed(3)} eV`);
+  }
+  if (d.s2) add('⟨S²⟩', `${d.s2.value.toFixed(4)} (${d.s2.ideal.toFixed(4)} for a pure spin state)`);
+  if (d.dipole) add('Dipole moment', `${d.dipole.total.toFixed(3)} D (${d.dipole.vector.map(v => v.toFixed(3)).join(', ')})`);
+  if (d.td) add('Excited states', `${d.td.states.length}`);
+  add('Charges', Object.keys(d.charges).join(', '));
+  add('Finished normally', d.terminated ? 'yes' : '<span class="dv-bad">no</span>');
+  box.innerHTML = `<table class="dv-table dv-summary">${rows.join('')}</table>` +
+    (d.warnings.length ? `<ul class="dv-warn">${d.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : '') +
+    (d.input ? `<details><summary>Input of the job</summary><pre class="dv-pre">${esc(d.input)}</pre></details>` : '');
+}
+
+// ------------------------------------------------------------------ optimization
+let playTimer = null;
+function renderOpt() {
+  const plot = $('dv-opt-plot');
+  if (!current || current.data.steps.length < 2) {
+    if (window.Plotly) Plotly.purge(plot);
+    plot.innerHTML = '<p class="note">This file has a single geometry.</p>';
+    $('dv-step').max = current ? current.data.steps.length - 1 : 0;
+    $('dv-conv').replaceChildren();
+    return;
+  }
+  plot.querySelector(':scope > p.note')?.remove(); // not innerHTML = '': Plotly.react would then update a plot whose SVG is gone
+  const d = current.data;
+  $('dv-step').max = d.steps.length - 1;
+  const xs = [], ys = [];
+  d.steps.forEach((s, k) => { if (s.energy !== null && s.energy !== undefined) { xs.push(k + 1); ys.push(s.energy); } });
+  const ref = Math.min(...ys);
+  if (!window.Plotly || currentTab !== 'opt') return;
+  Plotly.react(plot, [{ x: xs, y: ys.map(v => (v - ref) * HARTREE_KCAL), mode: 'lines+markers', line: { color: '#1f5fa8' }, marker: { size: 7 }, hovertemplate: 'step %{x}<br>%{y:.3f} kcal/mol<extra></extra>' },
+    { x: [+$('dv-step').value + 1], y: [((d.steps[+$('dv-step').value].energy ?? ref) - ref) * HARTREE_KCAL], mode: 'markers', marker: { size: 13, color: 'rgba(0,0,0,0)', line: { color: '#d62728', width: 2.5 } }, hoverinfo: 'skip' }],
+  { margin: { l: 60, r: 20, t: 10, b: 45 }, height: 280, showlegend: false, xaxis: { title: 'step' }, yaxis: { title: `E − E<sub>min</sub> (kcal/mol)` } },
+  { responsive: true, displaylogo: false });
+  plot.removeAllListeners && plot.removeAllListeners('plotly_click');
+  plot.on('plotly_click', ev => { const p = ev.points[0]; if (p) { stepTo(p.x - 1); renderOpt(); } });
+}
+function renderConv(st) {
+  const box = $('dv-conv');
+  if (!st || !st.conv || !st.conv.length) { box.replaceChildren(); return; }
+  box.innerHTML = `<table class="dv-table"><tr><th>criterion</th><th>value</th><th>threshold</th><th></th></tr>${st.conv.map(c => `<tr><td>${esc(c.item)}</td><td>${c.value.toExponential(3)}</td><td>${c.threshold.toExponential(3)}</td><td>${c.ok ? '✓' : '<span class="dv-bad">✗</span>'}</td></tr>`).join('')}</table>`;
+}
+$('dv-step').addEventListener('input', () => { if (current) { stepTo(+$('dv-step').value); renderOpt(); } });
+$('dv-step-play').addEventListener('click', () => {
+  if (playTimer) { clearInterval(playTimer); playTimer = null; $('dv-step-play').textContent = 'Play'; return; }
+  if (!current || current.data.steps.length < 2) return;
+  $('dv-step-play').textContent = 'Pause';
+  let k = 0;
+  playTimer = setInterval(() => {
+    if (!current) return;
+    stepTo(k, false); renderOpt();
+    k = (k + 1) % current.data.steps.length;
+  }, 350);
+});
+$('dv-step-edit').addEventListener('click', () => { selectTab('input'); say('This geometry is in the builder and the input file.'); });
+
+// ------------------------------------------------------------------ vibrations
+let vib = null; // { mode, t, raf }
+function renderVib() {
+  const box = $('dv-vib-table');
+  if (!current || !current.data.freq) { box.innerHTML = '<p class="note">No frequencies in this file.</p>'; return; }
+  const f = current.data.freq;
+  const raman = f.raman;
+  box.innerHTML = `<table class="dv-table dv-click"><tr><th>#</th><th>cm⁻¹</th><th>sym.</th><th>IR (km/mol)</th>${raman ? '<th>Raman (Å⁴/amu)</th>' : ''}${f.redmass && f.redmass[0] ? '<th>red. mass</th>' : ''}</tr>` +
+    f.freqs.map((v, i) => `<tr data-mode="${i}"><td>${i + 1}</td><td class="${v < 0 ? 'dv-bad' : ''}">${v < 0 ? (-v).toFixed(2) + 'i' : v.toFixed(2)}</td><td>${esc(f.syms[i] || '')}</td><td>${(f.ir[i] || 0).toFixed(3)}</td>${raman ? `<td>${(raman[i] || 0).toFixed(3)}</td>` : ''}${f.redmass && f.redmass[0] ? `<td>${(f.redmass[i] || 0).toFixed(3)}</td>` : ''}</tr>`).join('') + '</table>';
+  box.querySelectorAll('tr[data-mode]').forEach(tr => tr.addEventListener('click', () => playMode(+tr.dataset.mode)));
+}
+function playMode(i) {
+  if (!current || !current.data.freq) return;
+  stopVibration();
+  const d = current.data;
+  const last = d.steps[d.steps.length - 1];
+  if (mol.atoms.length !== last.elements.length) stepTo(d.steps.length - 1);
+  const D = d.freq.modes[i];
+  const mx = Math.max(...D.map(v => Math.hypot(v[0], v[1], v[2]))) || 1;
+  vib = { mode: i, D: D.map(v => v.map(x => x / mx)), base: mol.atoms.map(a => a.pos.slice()), t: 0, last: performance.now() };
+  $('dv-vib-table').querySelectorAll('tr[data-mode]').forEach(tr => tr.classList.toggle('dv-sel', +tr.dataset.mode === i));
+  const fr = d.freq.freqs[i];
+  say(`Mode ${i + 1}: ${fr < 0 ? (-fr).toFixed(1) + 'i' : fr.toFixed(1)} cm⁻¹, IR ${(d.freq.ir[i] || 0).toFixed(2)} km/mol${d.freq.raman ? `, Raman ${(d.freq.raman[i] || 0).toFixed(2)}` : ''}.`);
+  drawArrows();
+  const tick = now => {
+    if (!vib) return;
+    const dt = Math.min(0.1, (now - vib.last) / 1000);
+    vib.last = now;
+    if ($('dv-animate').checked) vib.t += dt * 2 * Math.PI * 0.9 * parseFloat($('dv-speed').value);
+    const s = Math.sin(vib.t) * parseFloat($('dv-amp').value) * ($('dv-animate').checked ? 1 : 0);
+    displaced = vib.base.map((p, k) => [p[0] + s * vib.D[k][0], p[1] + s * vib.D[k][1], p[2] + s * vib.D[k][2]]);
+    placeAll();
+    vib.raf = requestAnimationFrame(tick);
+  };
+  vib.raf = requestAnimationFrame(tick);
+}
+function drawArrows() {
+  arrowGroup.clear();
+  if (!vib || !$('dv-arrows').checked) { requestRender(); return; }
+  const scale = 1.2 * parseFloat($('dv-amp').value) / 0.35;
+  vib.base.forEach((p, k) => {
+    const v = vib.D[k];
+    const len = Math.hypot(v[0], v[1], v[2]);
+    if (len < 0.05) return;
+    const dir = new THREE.Vector3(...v).normalize();
+    const L = len * scale + 0.25;
+    const arrow = new THREE.ArrowHelper(dir, new THREE.Vector3(...p), L, 0x1a9a3a, Math.min(0.3, L * 0.35), Math.min(0.16, L * 0.2));
+    arrow.line.material.linewidth = 2;
+    arrowGroup.add(arrow);
+  });
+  requestRender();
+}
+function stopVibration() {
+  if (vib && vib.raf) cancelAnimationFrame(vib.raf);
+  vib = null;
+  arrowGroup.clear();
+  if (displaced) { displaced = null; placeAll(); }
+  const t = $('dv-vib-table');
+  if (t) t.querySelectorAll('tr.dv-sel').forEach(tr => tr.classList.remove('dv-sel'));
+}
+$('dv-vib-stop').addEventListener('click', stopVibration);
+$('dv-arrows').addEventListener('change', drawArrows);
+$('dv-amp').addEventListener('input', drawArrows);
+async function displace(sign) {
+  if (!current || !current.data.freq) return;
+  const i = vib ? vib.mode : current.data.freq.freqs.findIndex(v => v < 0);
+  if (i < 0) { say('Click a mode first.'); return; }
+  stopVibration();
+  const r = await busy('Displacing…', () => py('displace', { file: current.name, mode: i, sign, amount: parseFloat($('dv-disp-amount').value) || 0.15 }));
+  setMol(fromPy(r), { keepSel: true });
+  say(`Geometry displaced along mode ${i + 1} (${sign > 0 ? '+' : '−'}). It is in the builder and the input file: optimize it again.`);
+}
+$('dv-disp-plus').addEventListener('click', () => displace(1).catch(() => {}));
+$('dv-disp-minus').addEventListener('click', () => displace(-1).catch(() => {}));
+
+// ------------------------------------------------------------------ spectra
+let lastSpectrum = null;
+let expData = null;
+const SPEC_DEFAULT_FWHM = { ir: 10, raman: 10, uvvis: 0.4, ecd: 0.4 };
+let fwhmKind = null;
+function specOptions(kind) {
+  const o = { kind };
+  const shape = $('dv-spec-shape').value;
+  if (shape !== 'auto') o.shape = shape;
+  if (fwhmKind !== kind) { $('dv-spec-fwhm').value = SPEC_DEFAULT_FWHM[kind]; fwhmKind = kind; }
+  o.fwhm = parseFloat($('dv-spec-fwhm').value) || SPEC_DEFAULT_FWHM[kind];
+  const lo = parseFloat($('dv-spec-min').value), hi = parseFloat($('dv-spec-max').value);
+  if (Number.isFinite(lo)) o.xmin = lo;
+  if (Number.isFinite(hi)) o.xmax = hi;
+  if (kind === 'ir' || kind === 'raman') {
+    o.scale = parseFloat($('dv-spec-scale').value) || 1;
+    if (kind === 'raman') { o.raman_mode = $('dv-raman-mode').value; o.laser = parseFloat($('dv-laser').value) || 532; }
+  } else {
+    o.shift = parseFloat($('dv-spec-shift').value) || 0;
+    o.unit = $('dv-spec-unit').value;
+  }
+  return o;
+}
+function specVisibility(kind) {
+  const vibk = kind === 'ir' || kind === 'raman';
+  root.querySelectorAll('.dv-vibonly').forEach(e => { e.style.display = vibk ? '' : 'none'; });
+  root.querySelectorAll('.dv-elonly').forEach(e => { e.style.display = vibk ? 'none' : ''; });
+  root.querySelectorAll('.dv-ramanonly').forEach(e => { e.style.display = kind === 'raman' ? '' : 'none'; });
+  $('dv-spec-fwhm-unit').textContent = vibk ? 'cm⁻¹' : 'eV';
+}
+const PALETTE = ['#1f5fa8', '#d62728', '#2ca02c', '#9467bd', '#ff7f0e', '#17becf', '#8c564b'];
+async function renderSpectrum() {
+  const plot = $('dv-spec-plot');
+  let kind = $('dv-spec-kind').value;
+  if (current && currentTab === 'spec') {
+    const d = current.data;
+    // pick a kind the file has
+    const has = { ir: !!d.freq, raman: !!(d.freq && d.freq.raman), uvvis: !!d.td, ecd: !!(d.td && d.td.states.some(s => s.R)) };
+    if (!has[kind]) { const k2 = ['ir', 'uvvis', 'raman', 'ecd'].find(k => has[k]); if (k2) { kind = k2; $('dv-spec-kind').value = k2; } }
+  }
+  specVisibility(kind);
+  if (currentTab !== 'spec' || !window.Plotly) return;
+  const targets = $('dv-spec-all').checked ? files : (current ? [current] : []);
+  const usable = targets.filter(f => (kind === 'ir' || kind === 'raman') ? f.data.freq && (kind === 'ir' || f.data.freq.raman) : f.data.td);
+  if (!usable.length) { Plotly.purge(plot); plot.innerHTML = '<p class="note">No data for this spectrum in the file' + (targets.length > 1 ? 's' : '') + '.</p>'; return; }
+  plot.querySelector(':scope > p.note')?.remove(); // not innerHTML = '': Plotly.react would then update a plot whose SVG is gone
+  const opts = specOptions(kind);
+  let results;
+  try {
+    results = await Promise.all(usable.map(f => py('spectrum', Object.assign({ file: f.name }, opts)).then(r => ({ f, r }))));
+  } catch (err) { say('Spectrum: ' + err.message); return; }
+  lastSpectrum = { kind, results };
+  const traces = [];
+  const sticks = $('dv-spec-sticks').checked;
+  results.forEach(({ f, r }, n) => {
+    const color = PALETTE[n % PALETTE.length];
+    traces.push({ x: r.x, y: r.y, mode: 'lines', name: f.name, line: { color, width: 2 }, hoverinfo: 'skip' });
+    if (sticks) {
+      const sx = [], sy = [], text = [];
+      r.sticks.x.forEach((x, i) => { sx.push(x, x, null); sy.push(0, r.sticks.y[i], null); text.push('', '', ''); });
+      traces.push({ x: sx, y: sy, mode: 'lines', yaxis: 'y2', name: f.name + ' (sticks)', showlegend: false, line: { color, width: 1.3 }, hoverinfo: 'skip' });
+      traces.push({ x: r.sticks.x, y: r.sticks.y, mode: 'markers', yaxis: 'y2', showlegend: false, marker: { size: 6, color, opacity: 0.6 },
+        customdata: r.sticks.x.map((_, i) => [n, i]), hovertemplate: (kind === 'ir' || kind === 'raman') ? 'mode %{customdata[1]}<br>%{x:.1f} cm⁻¹<br>%{y:.3g}<extra></extra>' : 'state<br>%{x:.3g}<br>%{y:.4g}<extra></extra>' });
+    }
+  });
+  if (expData) {
+    const ymax = Math.max(...results.map(({ r }) => Math.max(...r.y.map(Math.abs))));
+    const emax = Math.max(...expData.y.map(Math.abs)) || 1;
+    traces.push({ x: expData.x, y: expData.y.map(v => v / emax * ymax), mode: 'lines', name: 'experiment (scaled)', line: { color: '#222', width: 1.5, dash: 'dot' }, hoverinfo: 'skip' });
+  }
+  const vibk = kind === 'ir' || kind === 'raman';
+  const xt = vibk ? 'wavenumber (cm⁻¹)' : { nm: 'wavelength (nm)', eV: 'energy (eV)', 'cm-1': 'wavenumber (cm⁻¹)' }[opts.unit];
+  const yt = { ir: 'ε (L mol⁻¹ cm⁻¹)', raman: opts.raman_mode === 'intensity' ? 'Raman intensity (arb.)' : 'Raman activity (broadened)', uvvis: 'ε (L mol⁻¹ cm⁻¹)', ecd: 'Δε (L mol⁻¹ cm⁻¹)' }[kind];
+  const y2t = { ir: 'IR intensity (km/mol)', raman: 'activity (Å⁴/amu)', uvvis: 'oscillator strength f', ecd: 'R (10⁻⁴⁰ cgs)' }[kind];
+  Plotly.react(plot, traces, {
+    margin: { l: 70, r: 70, t: 10, b: 50 }, height: 380, showlegend: results.length > 1 || !!expData, legend: { orientation: 'h', y: -0.25 },
+    xaxis: { title: xt, autorange: kind === 'ir' ? 'reversed' : true, zeroline: false },
+    yaxis: { title: yt, zeroline: kind === 'ecd', rangemode: kind === 'ecd' ? 'normal' : 'tozero' },
+    yaxis2: { title: y2t, overlaying: 'y', side: 'right', showgrid: false, zeroline: false, rangemode: kind === 'ecd' ? 'normal' : 'tozero' },
+  }, { responsive: true, displaylogo: false });
+  plot.removeAllListeners && plot.removeAllListeners('plotly_click');
+  plot.on('plotly_click', ev => {
+    const p = ev.points.find(q => q.customdata);
+    if (!p) return;
+    const [n, i] = p.customdata;
+    const f = results[n].f;
+    if (f !== current) showFile(f);
+    if (vibk) { selectTab('vib'); playMode(i); }
+    else { selectTab('td'); highlightState(results[n].r.sticks.state[i], results[n].r.sticks.mult[i]); }
+  });
+}
+['dv-spec-kind', 'dv-spec-shape', 'dv-spec-unit', 'dv-raman-mode', 'dv-spec-sticks', 'dv-spec-all'].forEach(id => $(id).addEventListener('change', renderSpectrum));
+['dv-spec-fwhm', 'dv-spec-scale', 'dv-spec-shift', 'dv-laser', 'dv-spec-min', 'dv-spec-max'].forEach(id => $(id).addEventListener('change', renderSpectrum));
+$('dv-spec-kind').addEventListener('change', () => { $('dv-spec-min').value = ''; $('dv-spec-max').value = ''; });
+$('dv-spec-unit').addEventListener('change', () => { $('dv-spec-min').value = ''; $('dv-spec-max').value = ''; });
+$('dv-spec-exp').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) { expData = null; renderSpectrum(); return; }
+  const x = [], y = [];
+  (await f.text()).split(/\r?\n/).forEach(line => {
+    const t = line.trim().split(/[\s,;]+/).map(Number);
+    if (t.length >= 2 && Number.isFinite(t[0]) && Number.isFinite(t[1])) { x.push(t[0]); y.push(t[1]); }
+  });
+  expData = x.length ? { x, y } : null;
+  say(expData ? `${f.name}: ${x.length} points, scaled to the calculated maximum.` : `${f.name}: no two-column data found.`);
+  renderSpectrum();
+});
+$('dv-spec-csv').addEventListener('click', () => {
+  if (!lastSpectrum) return;
+  const lines = [];
+  lastSpectrum.results.forEach(({ f, r }) => {
+    lines.push(`# ${f.name} ${lastSpectrum.kind} (${r.xunit})`);
+    lines.push('x,y');
+    r.x.forEach((x, i) => lines.push(`${x},${r.y[i]}`));
+    lines.push('# sticks', 'x,y');
+    r.sticks.x.forEach((x, i) => lines.push(`${x},${r.sticks.y[i]}`));
+  });
+  download(new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv' }), baseName() + '_' + lastSpectrum.kind + '.csv');
+});
+
+// ------------------------------------------------------------------ excited states
+function orbLabel(n, nocc) {
+  if (!nocc) return String(n);
+  if (n <= nocc) return n === nocc ? 'HOMO' : `HOMO−${nocc - n}`;
+  return n === nocc + 1 ? 'LUMO' : `LUMO+${n - nocc - 1}`;
+}
+function renderTd() {
+  const box = $('dv-td-table');
+  if (!current || !current.data.td) { box.innerHTML = '<p class="note">No excited states in this file.</p>'; return; }
+  const d = current.data;
+  const na = d.mos ? d.mos.nocc_a : null, nb = d.mos ? d.mos.nocc_b : null;
+  const hasR = d.td.states.some(s => s.R !== null && s.R !== undefined);
+  const canShow = !!pairedSource();
+  box.innerHTML = `<table class="dv-table"><tr><th>state</th><th>mult.</th><th>sym.</th><th>E (eV)</th><th>λ (nm)</th><th>f</th>${hasR ? '<th>R (10⁻⁴⁰)</th>' : ''}<th>main transitions</th></tr>` +
+    d.td.states.map((s, k) => {
+      const tr = s.transitions.slice(0, 4).filter(t => t.weight >= 0.04 || t === s.transitions[0]).map(t => {
+        const no = t.spin === 'b' ? nb : na;
+        const label = `${orbLabel(t.from, no)} → ${orbLabel(t.to, no)}${t.spin === 'b' ? ' (β)' : d.mos && d.mos.beta ? ' (α)' : ''}`;
+        const btn = canShow ? ` <button type="button" class="dv-small" data-pair="${t.from},${t.to},${t.spin}" title="Show the two orbitals one after the other">show</button>` : '';
+        return `${esc(label)} ${(t.weight * 100).toFixed(0)}%${btn}`;
+      }).join('<br>');
+      return `<tr data-state="${s.n}" data-mult="${s.mult}"><td>${s.n}</td><td>${s.mult ?? ''}</td><td>${esc(s.sym || '')}</td><td>${s.eV.toFixed(3)}</td><td>${s.nm ? s.nm.toFixed(1) : ''}</td><td>${(s.f ?? 0).toFixed(4)}</td>${hasR ? `<td>${s.R !== null && s.R !== undefined ? s.R.toFixed(3) : ''}</td>` : ''}<td>${tr}</td></tr>`;
+    }).join('') + '</table>' +
+    '<p class="note">Weights are the squared coefficients (×2 for closed shells in Gaussian\'s normalization). "show" draws the donor and then the acceptor orbital from the paired .fchk or Molden file.</p>';
+  box.querySelectorAll('button[data-pair]').forEach(b => b.addEventListener('click', async () => {
+    const [from, to, spin] = b.dataset.pair.split(',');
+    selectTab('mo');
+    $('dv-mo-source').value = pairedSource().name;
+    $('dv-mo-spin').value = spin === 'b' ? 'beta' : 'alpha';
+    fillMoList();
+    await showOrbital(+from - 1);
+    say(`Donor orbital ${from}; showing the acceptor ${to} in 2 s.`);
+    setTimeout(() => { $('dv-mo-list').value = String(+to - 1); showOrbital(+to - 1); }, 2000);
+  }));
+}
+function highlightState(n, mult) {
+  const tr = $('dv-td-table').querySelector(`tr[data-state="${n}"][data-mult="${mult}"]`) || $('dv-td-table').querySelector(`tr[data-state="${n}"]`);
+  if (!tr) return;
+  $('dv-td-table').querySelectorAll('tr.dv-sel').forEach(r => r.classList.remove('dv-sel'));
+  tr.classList.add('dv-sel');
+  tr.scrollIntoView({ block: 'nearest' });
+}
+
+// ------------------------------------------------------------------ orbitals
+let shownCube = null;      // { cube, name, density }
+const cubeCache = new Map();
+function orbitalSources() { return files.filter(f => f.data.orbitals); }
+// the orbital file that belongs to the shown output: itself, or a .fchk / .molden with the same name
+function pairedSource() {
+  if (!current) return null;
+  if (current.data.orbitals) return current;
+  return orbitalSources().find(f => stem(f.name) === stem(current.name)) || null;
+}
+function bestSource() {
+  const p = pairedSource();
+  if (p) return p;
+  if (current && current.data.mos) return null; // its own orbital energies
+  return orbitalSources()[0] || null;
+}
+function renderMo() {
+  const sel = $('dv-mo-source');
+  const src = orbitalSources();
+  const prev = sel.value;
+  const opts = src.map(f => { const o = document.createElement('option'); o.value = f.name; o.textContent = f.name; return o; });
+  if (current && current.data.mos && !current.data.orbitals) {
+    const o = document.createElement('option'); o.value = ''; o.textContent = current.name + ' (energies only)'; opts.unshift(o);
+  }
+  sel.replaceChildren(...opts);
+  const best = bestSource();
+  sel.value = best ? best.name : '';
+  fillMoList();
+  drawLevels();
+}
+function moData() {
+  const name = $('dv-mo-source').value;
+  const f = (name && files.find(x => x.name === name)) || (current && current.data.mos ? current : null);
+  return f ? { f, mos: f.data.mos } : null;
+}
+function fillMoList() {
+  const list = $('dv-mo-list');
+  const md = moData();
+  list.replaceChildren();
+  if (!md || !md.mos) return;
+  const spin = $('dv-mo-spin').value === 'beta' && md.mos.beta ? 'beta' : 'alpha';
+  const E = md.mos[spin];
+  const nocc = spin === 'beta' ? md.mos.nocc_b : md.mos.nocc_a;
+  E.forEach((e, i) => {
+    const o = document.createElement('option');
+    o.value = i;
+    o.textContent = `${i + 1} ${orbLabel(i + 1, nocc)} · ${e.toFixed(3)} eV`;
+    list.appendChild(o);
+  });
+  list.value = String(Math.max(0, nocc - 1));
+}
+function drawLevels() {
+  const plot = $('dv-mo-plot');
+  const md = moData();
+  if (!window.Plotly || currentTab !== 'mo') return;
+  if (!md || !md.mos) { Plotly.purge(plot); plot.innerHTML = '<p class="note">No orbital energies in this file.</p>'; return; }
+  plot.querySelector(':scope > p.note')?.remove(); // not innerHTML = '': Plotly.react would then update a plot whose SVG is gone
+  const traces = [];
+  const spins = md.mos.beta ? ['alpha', 'beta'] : ['alpha'];
+  let lo = Infinity, hi = -Infinity;
+  spins.forEach((spin, s) => {
+    const E = md.mos[spin], nocc = spin === 'beta' ? md.mos.nocc_b : md.mos.nocc_a;
+    const x0 = s * 1.4;
+    const from = Math.max(0, nocc - 12), to = Math.min(E.length, nocc + 12);
+    for (const occ of [true, false]) {
+      const xs = [], ys = [], cd = [];
+      for (let i = from; i < to; i++) {
+        if ((i < nocc) !== occ) continue;
+        xs.push(x0, x0 + 1, null); ys.push(E[i], E[i], null); cd.push([i, spin], [i, spin], null);
+        lo = Math.min(lo, E[i]); hi = Math.max(hi, E[i]);
+      }
+      traces.push({ x: xs, y: ys, mode: 'lines', line: { color: occ ? '#1f5fa8' : '#999', width: 3 }, customdata: cd, hovertemplate: `%{y:.3f} eV<extra>${spin === 'beta' ? 'β' : 'α'}</extra>`, name: occ ? 'occupied' : 'virtual', showlegend: s === 0 });
+      // markers on the middle for clicking
+      const mx = [], my = [], mcd = [], mt = [];
+      for (let i = from; i < to; i++) if ((i < nocc) === occ) { mx.push(x0 + 0.5); my.push(E[i]); mcd.push([i, spin]); mt.push(`${i + 1} ${orbLabel(i + 1, nocc)}`); }
+      traces.push({ x: mx, y: my, mode: 'markers', marker: { size: 14, color: 'rgba(0,0,0,0)' }, customdata: mcd, text: mt, hovertemplate: '%{text}<br>%{y:.3f} eV<extra></extra>', showlegend: false });
+    }
+  });
+  Plotly.react(plot, traces, {
+    margin: { l: 60, r: 20, t: 10, b: 30 }, height: 460, legend: { orientation: 'h', y: -0.05 },
+    xaxis: { showticklabels: spins.length > 1, tickvals: spins.map((_, s) => s * 1.4 + 0.5), ticktext: spins.map(s => s === 'beta' ? 'β' : 'α'), zeroline: false, showgrid: false, range: [-0.3, spins.length * 1.4 - 0.1] },
+    yaxis: { title: 'orbital energy (eV)', range: [lo - 1, hi + 1] },
+  }, { responsive: true, displaylogo: false });
+  plot.removeAllListeners && plot.removeAllListeners('plotly_click');
+  plot.on('plotly_click', ev => {
+    const p = ev.points.find(q => q.customdata);
+    if (!p) return;
+    const [i, spin] = p.customdata;
+    $('dv-mo-spin').value = spin; fillMoList();
+    $('dv-mo-list').value = String(i);
+    showOrbital(i);
+  });
+}
+async function showOrbital(index, kind = 'mo') {
+  const md = moData();
+  if (!md || !md.f.data.orbitals) { say('Load the job\'s .fchk or Molden file for orbitals, or an ORCA output run with ! PrintBasis PrintMOs (other logs list only the energies).'); return; }
+  const spin = $('dv-mo-spin').value;
+  const spacing = parseFloat($('dv-grid').value);
+  const key = `${md.f.name}|${kind}|${spin}|${index}|${spacing}`;
+  let cube = cubeCache.get(key);
+  if (!cube) {
+    const t0 = performance.now();
+    try {
+      const r = await busy(kind === 'mo' ? `Computing orbital ${index + 1} on a grid…` : `Computing the ${kind === 'spin' ? 'spin ' : ''}density on a grid…`, () => py('orbital', { file: md.f.name, kind, spin, index, spacing }));
+      const bin = atob(r.data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      cube = { origin: r.origin, axes: r.axes, n: r.n, data: new Float32Array(bytes.buffer), atoms: [], min: kind === 'density' ? 0 : -r.max, max: r.max, norm: r.norm };
+      cubeCache.set(key, cube);
+      if (cubeCache.size > 12) cubeCache.delete(cubeCache.keys().next().value);
+      say(`${kind === 'mo' ? `Orbital ${index + 1}` : kind === 'spin' ? 'Spin density' : 'Electron density'}: ${r.n.join(' × ')} points in ${((performance.now() - t0) / 1000).toFixed(1)} s` + (kind === 'mo' ? ` (∫|ψ|² = ${r.norm.toFixed(3)} on the grid)` : ` (${r.norm.toFixed(2)} electrons on the grid)`) + '.');
+    } catch (e) { return; }
+  }
+  // geometry check: the orbital file's atoms should sit on the shown atoms
+  const src = md.f.data.steps[md.f.data.steps.length - 1];
+  const P = mol.atoms.map(a => a.pos);
+  const off = src.xyz.length === P.length ? Math.max(...src.xyz.map((q, i) => Math.hypot(q[0] - P[i][0], q[1] - P[i][1], q[2] - P[i][2]))) : Infinity;
+  if (off > 0.05) {
+    setMol({ atoms: src.elements.map((el, i) => ({ el, pos: src.xyz[i] })), bonds: (src.bonds || []).map(b => [b[0], b[1], 1]) }, { undo: true });
+    if (!src.bonds) py('bonds', { atoms: packAtoms() }).then(r => { mol.bonds = r.bonds; rebuild(); }).catch(() => {});
+  }
+  if (kind === 'density' && parseFloat($('dv-iso').value) > 0.02) $('dv-iso').value = 0.02;
+  if (kind === 'spin' && parseFloat($('dv-iso').value) > 0.01) $('dv-iso').value = 0.004;
+  if (kind === 'mo' && parseFloat($('dv-iso').value) < 0.01) $('dv-iso').value = 0.03;
+  shownCube = { cube, name: key, density: kind === 'density', label: kind === 'mo' ? `MO ${index + 1}` : kind };
+  drawSurfaces();
+}
+function clearSurfaces() {
+  surfGroup.children.forEach(m => m.geometry.dispose());
+  surfGroup.clear();
+  shownCube = null;
+  requestRender();
+}
+function drawSurfaces() {
+  surfGroup.children.forEach(m => m.geometry.dispose());
+  surfGroup.clear();
+  if (!shownCube) { requestRender(); return; }
+  const iso = Math.abs(parseFloat($('dv-iso').value)) || 0.03;
+  const op = parseFloat($('dv-opacity').value);
+  const lobes = shownCube.density ? [[1, $('dv-col-pos').value]] : [[1, $('dv-col-pos').value], [-1, $('dv-col-neg').value]];
+  for (const [sign, color] of lobes) {
+    const s = isosurface(shownCube.cube, iso, sign);
+    if (!s.positions.length) continue;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(s.positions, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(s.normals, 3));
+    const m = new THREE.Mesh(g, new THREE.MeshPhongMaterial({ color, transparent: op < 1, opacity: op, side: THREE.DoubleSide, shininess: 40, depthWrite: op >= 1 }));
+    m.renderOrder = 2;
+    surfGroup.add(m);
+  }
+  requestRender();
+}
+$('dv-mo-source').addEventListener('change', () => { fillMoList(); drawLevels(); });
+$('dv-mo-spin').addEventListener('change', () => { fillMoList(); });
+$('dv-mo-show').addEventListener('click', () => showOrbital(+$('dv-mo-list').value));
+$('dv-mo-list').addEventListener('change', () => showOrbital(+$('dv-mo-list').value));
+$('dv-mo-dens').addEventListener('click', () => showOrbital(0, 'density'));
+$('dv-mo-spind').addEventListener('click', () => showOrbital(0, 'spin'));
+$('dv-mo-hide').addEventListener('click', clearSurfaces);
+['dv-iso', 'dv-col-pos', 'dv-col-neg', 'dv-opacity'].forEach(id => $(id).addEventListener(id === 'dv-opacity' ? 'input' : 'change', drawSurfaces));
+$('dv-cube-save').addEventListener('click', () => {
+  if (!shownCube) { say('Show an orbital or density first.'); return; }
+  const c = shownCube.cube;
+  const B = 0.529177210903;
+  const atoms = mol.atoms;
+  const lines = ['Cube file written by the DFT tool', shownCube.label || shownCube.name,
+    `${String(atoms.length).padStart(5)} ${c.origin.map(v => (v / B).toFixed(6).padStart(12)).join('')}`];
+  for (let k = 0; k < 3; k++) lines.push(`${String(c.n[k]).padStart(5)} ${c.axes[k].map(v => (v / B).toFixed(6).padStart(12)).join('')}`);
+  atoms.forEach(a => lines.push(`${String((ELEMENTS[a.el] || { z: 0 }).z).padStart(5)} ${'0.000000'.padStart(12)}${a.pos.map(v => (v / B).toFixed(6).padStart(12)).join('')}`));
+  const out = [lines.join('\n')];
+  const d = c.data;
+  let row = [];
+  for (let i = 0; i < d.length; i++) {
+    row.push(d[i].toExponential(5).padStart(13));
+    if (row.length === 6 || (i + 1) % c.n[2] === 0) { out.push(row.join('')); row = []; }
+  }
+  download(new Blob([out.join('\n') + '\n'], { type: 'chemical/x-cube' }), baseName() + '.cube');
+});
+
+// ------------------------------------------------------------------ charges
+function renderCharges() {
+  const sel = $('dv-charge-kind');
+  const prev = sel.value;
+  sel.replaceChildren();
+  const ch = current ? current.data.charges : {};
+  Object.keys(ch).forEach(k => { const o = document.createElement('option'); o.value = k; o.textContent = k; sel.appendChild(o); });
+  if (Object.keys(ch).includes(prev)) sel.value = prev;
+  const box = $('dv-charge-table');
+  if (!Object.keys(ch).length) { box.innerHTML = '<p class="note">No atomic charges in this file.</p>'; return; }
+  const keys = Object.keys(ch);
+  box.innerHTML = `<table class="dv-table"><tr><th>atom</th>${keys.map(k => `<th>${esc(k)}</th>`).join('')}</tr>` +
+    current.data.elements.map((el, i) => `<tr><td>${el}${i + 1}</td>${keys.map(k => `<td>${ch[k][i] !== undefined ? ch[k][i].toFixed(4) : ''}</td>`).join('')}</tr>`).join('') +
+    `<tr><th>sum</th>${keys.map(k => `<th>${ch[k].reduce((s, v) => s + v, 0).toFixed(4)}</th>`).join('')}</tr></table>`;
+  if (currentTab === 'charges') applyCharges();
+}
+function applyCharges() {
+  atomColors = null; atomLabels = null;
+  const ch = current && current.data.charges;
+  const key = $('dv-charge-kind').value;
+  if (ch && ch[key] && ch[key].length === mol.atoms.length) {
+    const q = ch[key];
+    const range = parseFloat($('dv-charge-range').value) || Math.max(...q.map(Math.abs)) || 1;
+    if ($('dv-charge-color').checked) {
+      atomColors = q.map(v => {
+        const t = Math.max(-1, Math.min(1, v / range));
+        const c = new THREE.Color(1, 1, 1);
+        if (t > 0) c.lerp(new THREE.Color('#d62728'), t); else c.lerp(new THREE.Color('#1f5fa8'), -t);
+        return '#' + c.getHexString();
+      });
+    }
+    if ($('dv-charge-labels').checked) atomLabels = q.map(v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2));
+  }
+  rebuild();
+}
+['dv-charge-kind', 'dv-charge-color', 'dv-charge-labels', 'dv-charge-range'].forEach(id => $(id).addEventListener('change', applyCharges));
+
+// ------------------------------------------------------------------ input file
+let inputTimer = 0;
+let inputEdited = false;
+function inputOptions() {
+  const v = id => $(id).value;
+  const unr = v('dv-in-unr');
+  return {
+    program: v('dv-in-program'), job: v('dv-in-job'), functional: v('dv-in-func'), basis: v('dv-in-basis'), dispersion: v('dv-in-disp'),
+    solvation: v('dv-in-solv'), solvent: v('dv-in-solvent'), charge: parseInt(v('dv-in-charge'), 10) || 0, mult: parseInt(v('dv-in-mult'), 10) || 1,
+    unrestricted: unr === 'auto' ? 'auto' : unr === 'yes', nprocs: parseInt(v('dv-in-nprocs'), 10) || 1, mem: parseFloat(v('dv-in-mem')) || 4,
+    name: v('dv-in-name') || 'job', title: v('dv-in-title'), extra: v('dv-in-extra'), raman: $('dv-in-raman').checked,
+    td: { on: $('dv-in-td-on').checked, nstates: parseInt(v('dv-in-nstates'), 10) || 10, root: parseInt(v('dv-in-root'), 10) || 1, spin: v('dv-in-tdspin'), tda: $('dv-in-tda').checked },
+    frozen: frozen.slice(), scan: scanDef,
+  };
+}
+function inputChanged(now) {
+  clearTimeout(inputTimer);
+  if (currentTab !== 'input') return;
+  inputTimer = setTimeout(writeInput, now ? 0 : 250);
+}
+async function writeInput() {
+  if (!mol.atoms.length) { $('dv-in-text').value = ''; $('dv-in-warn').textContent = 'Build or load a structure first.'; return; }
+  try {
+    const o = inputOptions();
+    if (o.scan) o.scan.start = measure(o.scan.atoms);
+    const r = await py('input', { atoms: packAtoms(), options: o });
+    $('dv-in-text').value = r.text;
+    inputEdited = false;
+    $('dv-in-warn').textContent = r.warnings.join(' ');
+    $('dv-in-electrons').textContent = `${r.electrons} electrons`;
+    $('dv-in-save').dataset.filename = r.filename;
+  } catch (e) {
+    $('dv-in-warn').textContent = e.message;
+  }
+}
+root.querySelectorAll('[data-panel="input"] input, [data-panel="input"] select').forEach(el => el.addEventListener(el.type === 'text' || el.type === 'number' ? 'input' : 'change', () => inputChanged()));
+$('dv-in-text').addEventListener('input', () => { inputEdited = true; });
+$('dv-in-save').addEventListener('click', () => {
+  const name = $('dv-in-save').dataset.filename || (baseName() + ($('dv-in-program').value === 'orca' ? '.inp' : '.gjf'));
+  download(new Blob([$('dv-in-text').value.replace(/\n/g, '\r\n').replace(/\r\r\n/g, '\r\n')], { type: 'text/plain' }), name);
+});
+$('dv-in-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('dv-in-text').value); say('Input copied.'); } catch (e) { $('dv-in-text').select(); say('Press Ctrl+C (⌘C) to copy.'); }
+});
+$('dv-in-freeze').addEventListener('click', () => {
+  if (!selection.length) { say('Select the atoms to freeze in the viewer (Select mode) first.'); return; }
+  frozen = Array.from(new Set(frozen.concat(selection))).sort((a, b) => a - b);
+  $('dv-in-frozen').textContent = frozen.map(atomName).join(', ');
+  rebuildSelection(); inputChanged();
+});
+$('dv-in-unfreeze').addEventListener('click', () => { frozen = []; $('dv-in-frozen').textContent = 'none frozen'; rebuildSelection(); inputChanged(); });
+$('dv-in-scan').addEventListener('click', () => {
+  if (selection.length < 2) { say('Select 2, 3 or 4 atoms in the viewer (Select mode) first.'); return; }
+  scanDef = { atoms: selection.slice(), steps: parseInt($('dv-in-scan-n').value, 10) || 10, step: parseFloat($('dv-in-scan-step').value) || 0.1 };
+  if ($('dv-in-job').value !== 'scan' && $('dv-in-job').value !== 'opt') $('dv-in-job').value = 'scan';
+  $('dv-in-scan-info').textContent = `${['', '', 'bond', 'angle', 'dihedral'][selection.length]} ${selection.map(atomName).join('–')}, from ${measure(selection).toFixed(selection.length === 2 ? 3 : 1)}`;
+  inputChanged();
+});
+['dv-in-scan-n', 'dv-in-scan-step'].forEach(id => $(id).addEventListener('input', () => {
+  if (!scanDef) return;
+  scanDef.steps = parseInt($('dv-in-scan-n').value, 10) || 10; scanDef.step = parseFloat($('dv-in-scan-step').value) || 0.1; inputChanged();
+}));
+$('dv-in-scan-clear').addEventListener('click', () => { scanDef = null; $('dv-in-scan-info').textContent = ''; inputChanged(); });
+
+// ------------------------------------------------------------------ fragments (the library comes from Python)
+let fragmentsLoaded = false;
+async function loadFragments() {
+  if (fragmentsLoaded) return;
+  fragmentsLoaded = true;
+  try {
+    const list = await py('fragments', {});
+    const sel = $('dv-fragment');
+    sel.replaceChildren();
+    const groups = {};
+    list.forEach(f => { (groups[f.group] = groups[f.group] || []).push(f); });
+    Object.entries(groups).forEach(([g, items]) => {
+      const og = document.createElement('optgroup'); og.label = g;
+      items.forEach(f => { const o = document.createElement('option'); o.value = f.name; o.textContent = f.label; og.appendChild(o); });
+      sel.appendChild(og);
+    });
+    sel.value = 'Me';
+    if (currentTab !== 'input') say('Ready. Choose files, or build a molecule: pick Draw and click in the viewer.');
+  } catch (e) { fragmentsLoaded = false; }
+}
+$('dv-fragment').addEventListener('focus', loadFragments);
+root.querySelectorAll('.dv-mode').forEach(b => b.addEventListener('click', () => { if (b.dataset.mode !== 'select') loadFragments(); }));
+
+// ------------------------------------------------------------------ reset
+root.addEventListener('tool-reset', () => {
+  stopVibration();
+  if (playTimer) { clearInterval(playTimer); playTimer = null; $('dv-step-play').textContent = 'Play'; }
+  py('forget', { names: files.map(f => f.name) }).catch(() => {});
+  files = []; current = null; cubes = []; cubeCache.clear(); expData = null; lastSpectrum = null;
+  undoStack = []; redoStack = []; frozen = []; scanDef = null; selection = [];
+  mol = { atoms: [], bonds: [] };
+  firstUse = true;
+  clearSurfaces();
+  rebuild(); renderFileList(); renderAll(); fitView();
+  $('dv-in-text').value = ''; $('dv-in-warn').textContent = ''; $('dv-in-frozen').textContent = 'none frozen'; $('dv-in-scan-info').textContent = '';
+  setElement('C'); setMode('select'); selectTab('summary');
+  say('Ready. Choose files, or build a molecule below.');
+});
+
+// start
+resize();
+fitView();
+renderAll();
+specVisibility($('dv-spec-kind').value);
+window.__dftview = {
+  get mol() { return mol; }, get files() { return files; }, py, setMol, fitView, showFile, selectTab,
+  screenOf(i) { // page coordinates of atom i (for tests)
+    const v = new THREE.Vector3(...currentPos()[i]).project(camera);
+    const r = renderer.domElement.getBoundingClientRect();
+    return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height];
+  },
+};

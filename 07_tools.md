@@ -39,6 +39,11 @@ description: Tools of Derek Kuno-Williams.
   {% include eprfit.html %}
 </details>
 
+<details class="disclosure tool" id="tool-dft">
+  <summary><span class="role">DFT input builder and output viewer</span><span class="org">Build molecules in 3D (draw atoms and bonds, attach groups and ligands, add hydrogens, clean up, SMILES) or open .xyz, .cif and .res files, write Gaussian and ORCA input files, and view Gaussian and ORCA results: optimization steps, animated vibrations, IR, Raman, UV-Vis and ECD spectra, TD-DFT excited states, molecular orbitals from .fchk, Molden or ORCA output files, charges and thermochemistry.</span></summary>
+  {% include dftview.html %}
+</details>
+
 <details class="disclosure tool" id="tool-structure">
   <summary><span class="role">Crystal structure and orbital viewer</span><span class="org">View .cif and .xyz structures in 3D as ball-and-stick, space-filling or ORTEP thermal ellipsoids, measure bond lengths, angles and torsions, add orbitals and densities from ORCA cube files, and save PNG, TIFF, SVG or GLB.</span></summary>
   {% include molview.html %}

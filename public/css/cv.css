@@ -714,6 +714,64 @@ figcaption {
 .ep-fitgroups label { margin-right: 0.9em; white-space: nowrap; }
 #ep.ep-fitting #ep-params input, #ep.ep-fitting .ep-comp select, #ep.ep-fitting .ep-comp input, #ep.ep-fitting .ep-comp button { pointer-events: none; opacity: .6; }
 
+/* DFT input builder and output viewer (public/js/dftview.js) */
+#dv > p, #dv fieldset p, #dv section p { text-align: left; hyphens: none; -webkit-hyphens: none; }
+#dv label { margin-right: .8rem; white-space: nowrap; }
+#dv input[type=color] { width: 2rem; height: 1.4rem; padding: 0; border: 1px solid #bbb; vertical-align: middle; }
+.dv-view {
+  position: relative;
+  height: 540px;
+  margin: .5rem 0 .3rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #fff;
+  touch-action: none;
+}
+@media (max-width: 600px) { .dv-view { height: 400px; } }
+.dv-view canvas { display: block; cursor: grab; }
+.dv-view[data-mode=draw] canvas, .dv-view[data-mode=fragment] canvas { cursor: crosshair; }
+.dv-view[data-mode=delete] canvas { cursor: not-allowed; }
+.dv-tip { display: none; position: absolute; padding: .15rem .45rem; border-radius: 3px; background: rgba(30, 30, 30, .85); color: #fff; font-size: .8rem; pointer-events: none; white-space: nowrap; z-index: 2; }
+.dv-legend { position: absolute; left: .5rem; bottom: .35rem; font-size: .85rem; color: #555; pointer-events: none; }
+.dv-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .5rem; margin: .4rem 0; }
+.dv-toolbar label { margin-right: .2rem !important; }
+.dv-group { display: inline-flex; align-items: center; gap: .2rem; flex-wrap: wrap; }
+.dv-group + .dv-group { margin-left: .4rem; }
+#dv button[aria-pressed] { border: 1px solid #bbb; background: #f6f6f6; border-radius: 3px; padding: .1rem .5rem; }
+#dv button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
+#dv button.dv-el { min-width: 2rem; padding: .1rem .3rem; font-weight: bold; box-shadow: inset 0 -3px 0 var(--el); }
+#dv button.dv-el[aria-pressed=true] { box-shadow: inset 0 -3px 0 var(--el), 0 0 0 1px var(--accent); }
+.dv-measure { font-family: Menlo, Consolas, monospace; font-size: .88rem; min-height: 1.4em; }
+.dv-filelist { display: flex; flex-wrap: wrap; gap: .3rem .4rem; margin: .3rem 0; }
+.dv-file-wrap { display: inline-flex; }
+#dv button.dv-file { font-size: .82rem; padding: .15rem .5rem; border-radius: 3px 0 0 3px; text-align: left; }
+#dv button.dv-file span { color: inherit; opacity: .75; }
+#dv button.dv-file:only-child { border-radius: 3px; }
+#dv button.dv-file-x { border: 1px solid #bbb; border-left: 0; background: #f6f6f6; border-radius: 0 3px 3px 0; padding: 0 .4rem; }
+.dv-tabs { display: flex; flex-wrap: wrap; gap: .2rem; margin: .8rem 0 0; border-bottom: 2px solid var(--accent); }
+.dv-tabs [role=tab] { border: 1px solid #ccc; border-bottom: 0; border-radius: 4px 4px 0 0; background: #f4f4f4; padding: .25rem .7rem; font-size: .9rem; }
+.dv-tabs [role=tab][aria-selected=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.dv-tabs [role=tab].dv-empty { color: #999; }
+.dv-tabs [role=tab][aria-selected=true].dv-empty { color: #fff; }
+.dv-panel { padding: .4rem 0; }
+.dv-plot { width: 100%; min-height: 120px; }
+.dv-scroll { max-height: 26rem; overflow: auto; }
+.dv-table { border-collapse: collapse; margin: .3rem 0; font-size: .86rem; font-variant-numeric: tabular-nums; }
+.dv-table th, .dv-table td { padding: .12rem .55rem; border-bottom: 1px solid #e3e3e3; text-align: left; vertical-align: top; }
+.dv-table.dv-summary th { font-weight: normal; color: #555; white-space: nowrap; }
+.dv-table.dv-click tr[data-mode] { cursor: pointer; }
+.dv-table tr[data-mode]:hover, .dv-table tr.dv-sel { background: #fff3e6; }
+.dv-bad { color: #b3261e; font-weight: bold; }
+.dv-warn { color: #8a4b00; }
+#dv button.dv-small { font-size: .75rem; padding: 0 .35rem; }
+.dv-pre, .dv-input-text { font-family: Menlo, Consolas, monospace; font-size: .8rem; }
+.dv-pre { max-height: 16rem; overflow: auto; background: #fafafa; padding: .4rem; }
+.dv-input-text { width: 100%; box-sizing: border-box; white-space: pre; overflow: auto; }
+#dv fieldset.dv-box { margin: .5rem 0; padding: .3rem .8rem .5rem; border: 1px solid #ddd; border-radius: 4px; }
+#dv fieldset.dv-box legend { padding: 0 .3rem; font-weight: bold; }
+#dv fieldset.dv-box p { margin: .3rem 0; }
+
 /* Shared figure export settings (public/js/figexport.js) */
 
 .fig-settings-body { padding: .2rem .2rem .4rem; }
