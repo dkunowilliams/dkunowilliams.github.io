@@ -70,7 +70,8 @@ fillLight.position.set(4, -2, 3);
 camera.add(fillLight);
 const molGroup = new THREE.Group(), surfGroup = new THREE.Group(), labelGroup = new THREE.Group();
 const selGroup = new THREE.Group(), arrowGroup = new THREE.Group(), tempGroup = new THREE.Group();
-scene.add(molGroup, surfGroup, labelGroup, selGroup, arrowGroup, tempGroup);
+const lineGroup = new THREE.Group(); // hydrogen bonds and distance lines
+scene.add(molGroup, surfGroup, labelGroup, selGroup, arrowGroup, tempGroup, lineGroup);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = false;
 controls.zoomToCursor = true;
@@ -80,8 +81,9 @@ let renderPending = false;
 function requestRender() {
   if (renderPending) return;
   renderPending = true;
-  requestAnimationFrame(() => { renderPending = false; renderer.render(scene, camera); });
+  requestAnimationFrame(() => { renderPending = false; draw(); });
 }
+function draw() { styleFrame(); renderer.render(scene, camera); }
 controls.addEventListener('change', requestRender);
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
@@ -140,44 +142,112 @@ function setMol(m, { undo = true, keepSel = false } = {}) {
 const packAtoms = () => mol.atoms.map(a => [a.el, a.pos[0], a.pos[1], a.pos[2]]);
 const fromPy = r => ({ atoms: r.atoms.map(a => ({ el: a[0], pos: [a[1], a[2], a[3]] })), bonds: (r.bonds || []).map(b => [b[0], b[1], b[2] || 1]) });
 
+// CYLview-like looks: 'cyl' (glossy grey carbons, dark bonds) and 'houk' (Houkmol: white matte atoms, black bonds,
+// quadrant lines); both are drawn with outlines
+const LOOKS = { cyl: { C: '#a3a3a3', H: '#f2f2f2', bond: '#3a3a3a', bondR: 0.095 }, houk: { C: '#eeeeee', H: '#ffffff', bond: '#141414', bondR: 0.075 } };
+const styleName = () => $('dv-style').value;
+const look = () => LOOKS[styleName()] || null;
 function atomRadius(el) {
   const e = ELEMENTS[el] || ELEMENTS.X;
-  const style = $('dv-style').value;
+  const style = styleName();
   if (style === 'space') return e.vdw;
   if (style === 'stick') return 0.12;
+  if (look()) return el === 'H' ? 0.17 : Math.min(0.38, 0.19 + 0.13 * e.cov);
   return el === 'H' ? 0.2 : Math.min(0.42, 0.14 + 0.2 * e.cov);
 }
 const SPHERE = new THREE.SphereGeometry(1, 32, 22);
 const CYL = new THREE.CylinderGeometry(1, 1, 1, 16, 1, false);
 const matCache = new Map();
 function material(color) {
-  if (!matCache.has(color)) matCache.set(color, new THREE.MeshPhongMaterial({ color, shininess: 60, specular: 0x333333 }));
-  return matCache.get(color);
+  const style = styleName();
+  const key = (style === 'cyl' || style === 'houk' ? style : '') + color;
+  if (!matCache.has(key)) {
+    matCache.set(key, style === 'cyl' ? new THREE.MeshPhongMaterial({ color, shininess: 120, specular: 0x8a8a8a })
+      : style === 'houk' ? new THREE.MeshPhongMaterial({ color, shininess: 20, specular: 0x161616 })
+        : new THREE.MeshPhongMaterial({ color, shininess: 60, specular: 0x333333 }));
+  }
+  return matCache.get(key);
 }
-const colorOf = i => (atomColors && atomColors[i]) || (ELEMENTS[mol.atoms[i].el] || ELEMENTS.X).color;
+const colorOf = i => (atomColors && atomColors[i]) || (look() && look()[mol.atoms[i].el]) || (ELEMENTS[mol.atoms[i].el] || ELEMENTS.X).color;
+
+// outlines (a black shell drawn from the inside) and quadrant lines (two tilted great circles facing the viewer);
+// both are screen effects, sized in screen pixels each frame and left out of the GLB model
+const OUTLINE_MAT = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide });
+const RING = new THREE.TorusGeometry(1, 0.04, 6, 72);
+const RING_MAT = new THREE.MeshBasicMaterial({ color: 0x141414 });
+const noPick = () => {};
+let outlines = [], ringSets = [], surfOutlines = [];
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const TILT = 0.45;
+const QA = new THREE.Quaternion().setFromUnitVectors(Z_AXIS, new THREE.Vector3(Math.cos(TILT), 0, Math.sin(TILT)));
+const QB = new THREE.Quaternion().setFromUnitVectors(Z_AXIS, new THREE.Vector3(0, Math.cos(TILT), Math.sin(TILT)));
+const qTmp = new THREE.Quaternion();
+let molRadius = 5;
+const pixelWorld = () => (camera.right - camera.left) / camera.zoom / Math.max(1, view.clientWidth);
+function styleFrame() {
+  const px = pixelWorld();
+  // about 1.7 screen pixels, but never more than 7.5 % of the atom's radius (small atoms on a zoomed-out view)
+  outlines.forEach(({ o, r }) => { const w = Math.max(0.8 * px, Math.min(1.7 * px, 0.075 * r)); o.scale.setScalar((r + w) / r); });
+  surfOutlines.forEach(m => { m.material.uniforms.w.value = 1.8 * px * m.userData.sign; });
+  if (ringSets.length) {
+    qTmp.copy(camera.quaternion).multiply(QA);
+    const qb = camera.quaternion.clone().multiply(QB);
+    ringSets.forEach(g => { g.children[0].quaternion.copy(qTmp); g.children[1].quaternion.copy(qb); });
+  }
+  const f = parseFloat($('dv-fog').value) || 0;
+  if (f > 0) {
+    if (!scene.fog) scene.fog = new THREE.Fog(scene.background.getHex(), 1, 2);
+    const dist = camera.position.distanceTo(controls.target);
+    scene.fog.near = dist - molRadius * 0.15;
+    scene.fog.far = dist + molRadius * (1.15 + 5 * (1 - f) * (1 - f));
+  } else if (scene.fog) {
+    scene.fog = null;
+  }
+}
 let atomMeshes = [], bondMeshes = []; // bondMeshes: { meshes: [[m1, m2], ...], bond index }
 
 function currentPos() { return displaced || mol.atoms.map(a => a.pos); }
 function rebuild() {
   molGroup.clear(); labelGroup.clear();
-  atomMeshes = []; bondMeshes = [];
+  atomMeshes = []; bondMeshes = []; outlines = []; ringSets = [];
   const style = $('dv-style').value;
+  const withOutline = $('dv-outline').checked, withRings = $('dv-quadrants').checked && style !== 'space';
   mol.atoms.forEach((a, i) => {
     const m = new THREE.Mesh(SPHERE, material(colorOf(i)));
     const r = atomRadius(a.el);
     m.scale.set(r, r, r);
     m.userData.atom = i;
+    m.name = 'atom' + (i + 1);
+    if (withOutline) {
+      const o = new THREE.Mesh(SPHERE, OUTLINE_MAT);
+      o.raycast = noPick; o.userData.screenOnly = true;
+      m.add(o);
+      outlines.push({ o, r });
+    }
+    if (withRings) {
+      const g = new THREE.Group();
+      g.userData.screenOnly = true;
+      for (let q = 0; q < 2; q++) { const ring = new THREE.Mesh(RING, RING_MAT); ring.raycast = noPick; g.add(ring); }
+      m.add(g);
+      ringSets.push(g);
+    }
     molGroup.add(m);
     atomMeshes.push(m);
   });
+  if (mol.atoms.length) {
+    const c = [0, 1, 2].map(k => mol.atoms.reduce((t, a) => t + a.pos[k], 0) / mol.atoms.length);
+    molRadius = Math.max(1, ...mol.atoms.map(a => Math.hypot(a.pos[0] - c[0], a.pos[1] - c[1], a.pos[2] - c[2])));
+  }
+  const lk = look();
   if (style !== 'space') {
     mol.bonds.forEach((b, k) => {
       const n = b[2] >= 3 ? 3 : b[2] >= 1.5 ? 2 : 1;
       const parts = [];
       for (let s = 0; s < n; s++) {
         const half = [0, 1].map(h => {
-          const m = new THREE.Mesh(CYL, material(colorOf(b[h])));
+          const m = new THREE.Mesh(CYL, material(lk && !atomColors ? lk.bond : colorOf(b[h])));
           m.userData.bond = k;
+          m.name = `bond${k + 1}_${s + 1}${'ab'[h]}`;
           molGroup.add(m);
           return m;
         });
@@ -217,7 +287,7 @@ function placeAll() {
   const P = currentPos();
   atomMeshes.forEach((m, i) => m.position.set(...P[i]));
   const style = $('dv-style').value;
-  const R = style === 'stick' ? 0.12 : 0.075;
+  const R = style === 'stick' ? 0.12 : look() ? look().bondR : 0.075;
   bondMeshes.forEach(({ parts, k, dashed }) => {
     const b = mol.bonds[k];
     const pa = new THREE.Vector3(...P[b[0]]), pb = new THREE.Vector3(...P[b[1]]);
@@ -234,6 +304,7 @@ function placeAll() {
       placeCyl(half[1], mid, c, s === 1 && dashed ? r * 0.55 : r);
     });
   });
+  drawLines(P);
   labelGroup.children.forEach(sp => { const i = sp.userData.atom; if (i !== undefined && P[i]) sp.position.set(...P[i]); });
   selGroup.children.forEach(sp => { const i = sp.userData.atom; if (i !== undefined && P[i]) sp.position.set(...P[i]); });
   requestRender();
@@ -258,7 +329,7 @@ function labelTexture(text, color) {
 }
 function labelSprite(text, color, height, pos, atom) {
   const { tex, aspect } = labelTexture(text, color);
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true }));
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true, fog: false }));
   sp.scale.set(height * aspect, height, 1);
   sp.center.set(-0.15, 0.5);
   sp.position.set(...pos);
@@ -277,6 +348,88 @@ function rebuildLabels() {
     if (parts.length) labelGroup.add(labelSprite(parts.join(' '), '#111', 0.42, P[i], i));
   });
 }
+// hydrogen bonds (dotted) and distance lines (dashed or dotted, with the distance in the line's color)
+let distLines = []; // { i, j, color, kind }
+const LINE_MAT = new Map();
+const lineMat = color => { if (!LINE_MAT.has(color)) LINE_MAT.set(color, new THREE.MeshBasicMaterial({ color })); return LINE_MAT.get(color); };
+const labelCache = new Map();
+function cachedLabel(text, color) {
+  const key = color + '|' + text;
+  if (!labelCache.has(key)) {
+    if (labelCache.size > 400) { labelCache.forEach(v => { v.mat.map.dispose(); v.mat.dispose(); }); labelCache.clear(); }
+    const { tex, aspect } = labelTexture(text, color);
+    labelCache.set(key, { mat: new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true, fog: false }), aspect });
+  }
+  return labelCache.get(key);
+}
+const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vD = new THREE.Vector3();
+function brokenLine(pa, pb, color, kind, radius) {
+  vD.subVectors(pb, pa);
+  const L = vD.length();
+  if (L < 1e-6) return;
+  vD.divideScalar(L);
+  const dot = kind === 'dot';
+  const dash = dot ? 0 : 0.14, gap = dot ? 0.13 : 0.09, period = dash + gap;
+  const n = Math.max(1, Math.floor((L + gap) / period));
+  const start = (L - (n * period - gap)) / 2;
+  for (let k = 0; k < n; k++) {
+    const t = start + k * period;
+    if (dot) {
+      const m = new THREE.Mesh(SPHERE, lineMat(color));
+      m.scale.setScalar(radius * 1.25);
+      m.position.copy(pa).addScaledVector(vD, t + radius);
+      lineGroup.add(m);
+    } else {
+      const m = new THREE.Mesh(CYL, lineMat(color));
+      vA.copy(pa).addScaledVector(vD, t); vB.copy(pa).addScaledVector(vD, t + dash);
+      placeCyl(m, vA, vB, radius);
+      lineGroup.add(m);
+    }
+  }
+}
+function hydrogenBonds(P) {
+  const acc = new Set(['N', 'O', 'F']);
+  const out = [];
+  const nb = mol.atoms.map(() => []);
+  mol.bonds.forEach(b => { nb[b[0]].push(b[1]); nb[b[1]].push(b[0]); });
+  mol.atoms.forEach((h, i) => {
+    if (h.el !== 'H' || nb[i].length !== 1 || !acc.has(mol.atoms[nb[i][0]].el)) return;
+    const d = nb[i][0];
+    mol.atoms.forEach((a, j) => {
+      if (j === d || !acc.has(a.el) || nb[i].includes(j)) return;
+      const r = Math.hypot(P[j][0] - P[i][0], P[j][1] - P[i][1], P[j][2] - P[i][2]);
+      if (r < 1.5 || r > 2.6) return;
+      const u = [0, 1, 2].map(k => P[d][k] - P[i][k]), v = [0, 1, 2].map(k => P[j][k] - P[i][k]);
+      const cos = (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (Math.hypot(...u) * Math.hypot(...v));
+      if (cos < Math.cos(120 * Math.PI / 180)) out.push([i, j]);
+    });
+  });
+  return out;
+}
+function drawLines(P) {
+  lineGroup.clear();
+  const ends = (i, j) => {
+    const pa = new THREE.Vector3(...P[i]), pb = new THREE.Vector3(...P[j]);
+    const d = pb.clone().sub(pa).normalize();
+    return [pa.clone().addScaledVector(d, atomRadius(mol.atoms[i].el) * 0.95), pb.clone().addScaledVector(d, -atomRadius(mol.atoms[j].el) * 0.95)];
+  };
+  if ($('dv-hbonds').checked && mol.atoms.length) hydrogenBonds(P).forEach(([i, j]) => { const [a, b] = ends(i, j); brokenLine(a, b, '#333333', 'dot', 0.03); });
+  distLines = distLines.filter(l => l.i < mol.atoms.length && l.j < mol.atoms.length);
+  distLines.forEach(l => {
+    const [a, b] = ends(l.i, l.j);
+    brokenLine(a, b, l.color, l.kind, 0.032);
+    if (l.kind === 'dashonly') return;
+    const r = Math.hypot(P[l.j][0] - P[l.i][0], P[l.j][1] - P[l.i][1], P[l.j][2] - P[l.i][2]);
+    const { mat, aspect } = cachedLabel(r.toFixed(2), l.color);
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(0.42 * aspect, 0.42, 1);
+    sp.center.set(-0.1, -0.1);
+    sp.position.copy(a).add(b).multiplyScalar(0.5);
+    sp.renderOrder = 10;
+    lineGroup.add(sp);
+  });
+}
+
 function rebuildSelection() {
   selGroup.clear();
   const P = currentPos();
@@ -321,6 +474,7 @@ function fitView(keepDirection) {
   const c = [0, 1, 2].map(k => P.reduce((s, p) => s + p[k], 0) / P.length);
   let R = 0;
   P.forEach(p => { R = Math.max(R, Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2])); });
+  molRadius = Math.max(1, R);
   frameHalf = Math.max(R + 1.8, 4);
   const target = new THREE.Vector3(...c);
   let dir = camera.position.clone().sub(controls.target).normalize();
@@ -684,7 +838,27 @@ $('dv-undo').addEventListener('click', undo);
 $('dv-redo').addEventListener('click', redo);
 $('dv-clear').addEventListener('click', () => { setMol({ atoms: [], bonds: [] }); clearSurfaces(); fitView(); setMode('draw'); });
 $('dv-fit').addEventListener('click', () => fitView(true));
-$('dv-style').addEventListener('change', rebuild);
+$('dv-style').addEventListener('change', () => {
+  // the CYLview looks come with their outlines (and Houkmol with quadrant lines); the plain styles without
+  const st = styleName();
+  $('dv-outline').checked = st === 'cyl' || st === 'houk';
+  $('dv-quadrants').checked = st === 'houk';
+  if (st === 'cyl' && !(parseFloat($('dv-fog').value) > 0)) $('dv-fog').value = 0.35;
+  if (st !== 'cyl' && st !== 'houk') $('dv-fog').value = 0;
+  rebuild(); drawSurfaces();
+});
+$('dv-outline').addEventListener('change', () => { rebuild(); drawSurfaces(); });
+$('dv-quadrants').addEventListener('change', rebuild);
+$('dv-fog').addEventListener('input', requestRender);
+$('dv-hbonds').addEventListener('change', () => placeAll());
+$('dv-line-add').addEventListener('click', () => {
+  if (selection.length !== 2) { say('Select two atoms (Select mode) for a distance line.'); return; }
+  const [i, j] = selection;
+  distLines = distLines.filter(l => !((l.i === i && l.j === j) || (l.i === j && l.j === i)));
+  distLines.push({ i, j, color: $('dv-line-color').value, kind: $('dv-line-kind').value });
+  placeAll();
+});
+$('dv-line-clear').addEventListener('click', () => { distLines = []; placeAll(); });
 $('dv-numbers').addEventListener('change', () => { rebuildLabels(); requestRender(); });
 document.addEventListener('keydown', e => {
   if (!section || !section.open) return;
@@ -742,8 +916,135 @@ $('dv-save-xyz').addEventListener('click', () => {
   download(new Blob([xyzText(mol.atoms, current ? current.name : 'built with the DFT tool')], { type: 'chemical/x-xyz' }), baseName() + '.xyz');
 });
 $('dv-save-png').addEventListener('click', () => {
-  renderer.render(scene, camera);
+  if (!mol.atoms.length) return;
+  // three times the screen resolution (at most 6000 pixels wide); outlines keep their look as they scale with the view
+  const ratio = renderer.getPixelRatio();
+  const k = Math.min(3 * ratio, 6000 / Math.max(1, view.clientWidth));
+  renderer.setPixelRatio(k);
+  resize();
+  draw();
   renderer.domElement.toBlob(b => download(b, baseName() + '.png'), 'image/png');
+  renderer.setPixelRatio(ratio);
+  resize();
+});
+
+// ------------------------------------------------------------------ animations: GLB and GIF
+// The animation shown: the playing vibration (one period), else the optimization or trajectory when the Optimization
+// tab is open, else none. Frames are lists of atom positions.
+function animationFrames(n = 30) {
+  if (vib) {
+    const amp = parseFloat($('dv-amp').value);
+    const fr = current && current.data.freq ? current.data.freq.freqs[vib.mode] : 0;
+    return { frames: Array.from({ length: n }, (_, k) => { const s = Math.sin(2 * Math.PI * k / n) * amp; return vib.base.map((p, a) => [p[0] + s * vib.D[a][0], p[1] + s * vib.D[a][1], p[2] + s * vib.D[a][2]]); }),
+      seconds: 1.6 / (parseFloat($('dv-speed').value) || 1), label: `mode${vib.mode + 1}`, what: `mode ${vib.mode + 1} (${fr < 0 ? (-fr).toFixed(1) + 'i' : fr.toFixed(1)} cm⁻¹)`, loop: true };
+  }
+  if (current && currentTab === 'opt' && current.data.steps.length > 1) {
+    const steps = current.data.steps.filter(st => st.xyz.length === mol.atoms.length);
+    if (steps.length > 1) return { frames: steps.map(st => st.xyz), seconds: Math.min(12, steps.length * 0.25), label: 'steps', what: `${steps.length} steps`, loop: false };
+  }
+  return null;
+}
+let exporting = false;
+function stopStepPlay() { if (playTimer) { clearInterval(playTimer); playTimer = null; $('dv-step-play').textContent = 'Play'; } }
+$('dv-save-glb').addEventListener('click', async () => {
+  if (!mol.atoms.length || exporting) return;
+  exporting = true;
+  stopStepPlay();
+  const anim = animationFrames(40);
+  const held = displaced;
+  try {
+    const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+    const tracks = [];
+    if (anim) {
+      // sample every mesh of the molecule at each frame: atoms move, bonds move, turn and stretch
+      const times = anim.frames.map((_, k) => k * anim.seconds / (anim.loop ? anim.frames.length : anim.frames.length - 1));
+      const rec = new Map();
+      anim.frames.forEach(P => {
+        displaced = P; placeAll();
+        molGroup.children.forEach(m => {
+          if (!rec.has(m.name)) rec.set(m.name, { p: [], q: [], s: [] });
+          const r = rec.get(m.name);
+          r.p.push(...m.position.toArray()); r.q.push(...m.quaternion.toArray()); r.s.push(...m.scale.toArray());
+        });
+      });
+      if (anim.loop) { times.push(anim.seconds); rec.forEach(r => { r.p.push(...r.p.slice(0, 3)); r.q.push(...r.q.slice(0, 4)); r.s.push(...r.s.slice(0, 3)); }); }
+      rec.forEach((r, name) => {
+        tracks.push(new THREE.VectorKeyframeTrack(name + '.position', times, r.p));
+        if (name.startsWith('bond')) { tracks.push(new THREE.QuaternionKeyframeTrack(name + '.quaternion', times, r.q)); tracks.push(new THREE.VectorKeyframeTrack(name + '.scale', times, r.s)); }
+      });
+      displaced = anim.loop ? anim.frames[0] : anim.frames[anim.frames.length - 1]; placeAll();
+    }
+    const model = new THREE.Group();
+    model.name = baseName();
+    model.add(molGroup.clone());
+    if (!anim) model.add(surfGroup.clone(), lineGroup.clone());
+    const drop = [];
+    model.traverse(o => { if (o.userData.screenOnly || o.isSprite) drop.push(o); }); // outlines, quadrant lines and labels are screen effects
+    drop.forEach(o => o.parent.remove(o));
+    model.updateMatrixWorld(true);
+    const clip = anim ? [new THREE.AnimationClip(anim.label, -1, tracks)] : [];
+    const result = await new Promise((resolve, reject) => new GLTFExporter().parse(model, resolve, reject, { binary: true, animations: clip }));
+    download(new Blob([result], { type: 'model/gltf-binary' }), baseName() + (anim ? '_' + anim.label : '') + '.glb');
+    say(anim ? `Saved the 3D model with ${anim.what} as its animation (GLB).` : 'Saved the 3D model (GLB).');
+  } catch (err) {
+    say('Could not save the 3D model: ' + err.message);
+  } finally {
+    displaced = held; placeAll(); exporting = false;
+  }
+});
+
+const GIF_LIB = 'https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js';
+$('dv-save-gif').addEventListener('click', async () => {
+  if (!mol.atoms.length || exporting) return;
+  exporting = true;
+  stopStepPlay();
+  const anim = animationFrames(36);
+  const held = displaced;
+  const spin = !anim;
+  const n = anim ? anim.frames.length : 72;
+  const ratio = renderer.getPixelRatio();
+  const Wcss = view.clientWidth, Hcss = view.clientHeight;
+  const scale = Math.min(2, 720 / Wcss);   // up to 720 pixels wide
+  const w = Math.round(Wcss * scale), h = Math.round(Hcss * scale);
+  const out = document.createElement('canvas');
+  out.width = w; out.height = h;
+  const ctx = out.getContext('2d', { willReadFrequently: true });
+  try {
+    say('Making the GIF: loading the encoder…');
+    const { GIFEncoder, quantize, applyPalette } = await import(GIF_LIB);
+    renderer.setPixelRatio(scale);
+    resize();
+    const images = [];
+    for (let k = 0; k < n; k++) {
+      if (spin) { if (k) rotateView(new THREE.Vector3(0, 1, 0), 2 * Math.PI / n); }
+      else { displaced = anim.frames[k]; placeAll(); }
+      draw();
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(renderer.domElement, 0, 0, w, h);
+      images.push(ctx.getImageData(0, 0, w, h).data);
+      if (k % 6 === 0) { say(`Making the GIF: frame ${k + 1} of ${n}…`); await new Promise(r => setTimeout(r)); }
+    }
+    if (spin) rotateView(new THREE.Vector3(0, 1, 0), 2 * Math.PI / n); // a full turn: back where it started
+    say('Making the GIF: encoding…');
+    const sample = [images[0], images[Math.floor(n / 3)], images[Math.floor(2 * n / 3)]];
+    const joined = new Uint8ClampedArray(sample.reduce((t, im) => t + im.length, 0));
+    let at = 0;
+    sample.forEach(im => { joined.set(im, at); at += im.length; });
+    const palette = quantize(joined, 256);
+    const seconds = anim ? anim.seconds : 6;
+    const delay = Math.max(20, Math.round(seconds * 1000 / n / 10) * 10);
+    const gif = GIFEncoder();
+    images.forEach((im, k) => gif.writeFrame(applyPalette(im, palette), w, h, k === 0 ? { palette, delay, repeat: 0 } : { delay: !spin && !anim.loop && k === n - 1 ? 1500 : delay }));
+    gif.finish();
+    download(new Blob([gif.bytes()], { type: 'image/gif' }), baseName() + (anim ? '_' + anim.label : '_turn') + '.gif');
+    say(`Saved ${anim ? anim.what : 'a turn of the molecule'} as a GIF (${n} frames, ${w} × ${h} pixels).`);
+  } catch (err) {
+    say('Could not make the GIF: ' + err.message);
+  } finally {
+    renderer.setPixelRatio(ratio);
+    resize();
+    displaced = held; placeAll(); exporting = false;
+  }
 });
 
 // ------------------------------------------------------------------ files
@@ -1038,6 +1339,7 @@ function playMode(i) {
   drawArrows();
   const tick = now => {
     if (!vib) return;
+    if (exporting) { vib.last = now; vib.raf = requestAnimationFrame(tick); return; }
     const dt = Math.min(0.1, (now - vib.last) / 1000);
     vib.last = now;
     if ($('dv-animate').checked) vib.t += dt * 2 * Math.PI * 0.9 * parseFloat($('dv-speed').value);
@@ -1115,6 +1417,7 @@ function specVisibility(kind) {
   root.querySelectorAll('.dv-vibonly').forEach(e => { e.style.display = vibk ? '' : 'none'; });
   root.querySelectorAll('.dv-elonly').forEach(e => { e.style.display = vibk ? 'none' : ''; });
   root.querySelectorAll('.dv-ramanonly').forEach(e => { e.style.display = kind === 'raman' ? '' : 'none'; });
+  root.querySelectorAll('.dv-ironly').forEach(e => { e.style.display = kind === 'ir' ? '' : 'none'; });
   $('dv-spec-fwhm-unit').textContent = vibk ? 'cm⁻¹' : 'eV';
 }
 const PALETTE = ['#1f5fa8', '#d62728', '#2ca02c', '#9467bd', '#ff7f0e', '#17becf', '#8c564b'];
@@ -1141,9 +1444,14 @@ async function renderSpectrum() {
   lastSpectrum = { kind, results };
   const traces = [];
   const sticks = $('dv-spec-sticks').checked;
+  // transmittance: T = 100 · 10^(−ε/ε_max), the strongest band of all shown spectra at 10 %; sticks hang from the top
+  const trans = kind === 'ir' && $('dv-spec-trans').checked;
+  const epsMax = trans ? Math.max(...results.map(({ r }) => Math.max(...r.y))) || 1 : 1;
+  const toT = y => 100 * Math.pow(10, -y / epsMax);
+  lastSpectrum.toT = trans ? toT : null;
   results.forEach(({ f, r }, n) => {
     const color = PALETTE[n % PALETTE.length];
-    traces.push({ x: r.x, y: r.y, mode: 'lines', name: f.name, line: { color, width: 2 }, hoverinfo: 'skip' });
+    traces.push({ x: r.x, y: trans ? r.y.map(toT) : r.y, mode: 'lines', name: f.name, line: { color, width: 2 }, hoverinfo: 'skip' });
     if (sticks) {
       const sx = [], sy = [], text = [];
       r.sticks.x.forEach((x, i) => { sx.push(x, x, null); sy.push(0, r.sticks.y[i], null); text.push('', '', ''); });
@@ -1155,17 +1463,27 @@ async function renderSpectrum() {
   if (expData) {
     const ymax = Math.max(...results.map(({ r }) => Math.max(...r.y.map(Math.abs))));
     const emax = Math.max(...expData.y.map(Math.abs)) || 1;
-    traces.push({ x: expData.x, y: expData.y.map(v => v / emax * ymax), mode: 'lines', name: 'experiment (scaled)', line: { color: '#222', width: 1.5, dash: 'dot' }, hoverinfo: 'skip' });
+    let ey = expData.y.map(v => v / emax * ymax), name = 'experiment (scaled)';
+    if (trans) {
+      // an experimental spectrum already in transmittance (mostly high values, at most 100) is shown as it is
+      const sorted = expData.y.slice().sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
+      if (sorted[0] >= -1 && emax <= 100.5 && med > 0.5 * emax) { ey = expData.y.map(v => emax <= 1.01 ? v * 100 : v); name = 'experiment'; }
+      else ey = ey.map(toT);
+    }
+    traces.push({ x: expData.x, y: ey, mode: 'lines', name, line: { color: '#222', width: 1.5, dash: 'dot' }, hoverinfo: 'skip' });
   }
   const vibk = kind === 'ir' || kind === 'raman';
+  const stickMax = Math.max(1e-9, ...results.map(({ r }) => Math.max(0, ...r.sticks.y)));
   const xt = vibk ? 'wavenumber (cm⁻¹)' : { nm: 'wavelength (nm)', eV: 'energy (eV)', 'cm-1': 'wavenumber (cm⁻¹)' }[opts.unit];
-  const yt = { ir: 'ε (L mol⁻¹ cm⁻¹)', raman: opts.raman_mode === 'intensity' ? 'Raman intensity (arb.)' : 'Raman activity (broadened)', uvvis: 'ε (L mol⁻¹ cm⁻¹)', ecd: 'Δε (L mol⁻¹ cm⁻¹)' }[kind];
+  const yt = trans ? 'transmittance (%)' : { ir: 'ε (L mol⁻¹ cm⁻¹)', raman: opts.raman_mode === 'intensity' ? 'Raman intensity (arb.)' : 'Raman activity (broadened)', uvvis: 'ε (L mol⁻¹ cm⁻¹)', ecd: 'Δε (L mol⁻¹ cm⁻¹)' }[kind];
   const y2t = { ir: 'IR intensity (km/mol)', raman: 'activity (Å⁴/amu)', uvvis: 'oscillator strength f', ecd: 'R (10⁻⁴⁰ cgs)' }[kind];
   Plotly.react(plot, traces, {
     margin: { l: 70, r: 70, t: 10, b: 50 }, height: 380, showlegend: results.length > 1 || !!expData, legend: { orientation: 'h', y: -0.25 },
     xaxis: { title: xt, autorange: kind === 'ir' ? 'reversed' : true, zeroline: false },
-    yaxis: { title: yt, zeroline: kind === 'ecd', rangemode: kind === 'ecd' ? 'normal' : 'tozero' },
-    yaxis2: { title: y2t, overlaying: 'y', side: 'right', showgrid: false, zeroline: false, rangemode: kind === 'ecd' ? 'normal' : 'tozero' },
+    yaxis: trans ? { title: yt, range: [0, 105], zeroline: false } : { title: yt, zeroline: kind === 'ecd', rangemode: kind === 'ecd' ? 'normal' : 'tozero' },
+    // sticks hang from 100 % and the strongest ends at 10 %, like its band: I = 0 at T = 100, I_max at T = 10
+    yaxis2: trans ? { title: y2t, overlaying: 'y', side: 'right', showgrid: false, zeroline: false, range: [stickMax * 100 / 90, -stickMax * 5 / 90] }
+      : { title: y2t, overlaying: 'y', side: 'right', showgrid: false, zeroline: false, rangemode: kind === 'ecd' ? 'normal' : 'tozero' },
   }, { responsive: true, displaylogo: false });
   plot.removeAllListeners && plot.removeAllListeners('plotly_click');
   plot.on('plotly_click', ev => {
@@ -1178,7 +1496,7 @@ async function renderSpectrum() {
     else { selectTab('td'); highlightState(results[n].r.sticks.state[i], results[n].r.sticks.mult[i]); }
   });
 }
-['dv-spec-kind', 'dv-spec-shape', 'dv-spec-unit', 'dv-raman-mode', 'dv-spec-sticks', 'dv-spec-all'].forEach(id => $(id).addEventListener('change', renderSpectrum));
+['dv-spec-kind', 'dv-spec-shape', 'dv-spec-unit', 'dv-raman-mode', 'dv-spec-sticks', 'dv-spec-all', 'dv-spec-trans'].forEach(id => $(id).addEventListener('change', renderSpectrum));
 ['dv-spec-fwhm', 'dv-spec-scale', 'dv-spec-shift', 'dv-laser', 'dv-spec-min', 'dv-spec-max'].forEach(id => $(id).addEventListener('change', renderSpectrum));
 $('dv-spec-kind').addEventListener('change', () => { $('dv-spec-min').value = ''; $('dv-spec-max').value = ''; });
 $('dv-spec-unit').addEventListener('change', () => { $('dv-spec-min').value = ''; $('dv-spec-max').value = ''; });
@@ -1199,8 +1517,9 @@ $('dv-spec-csv').addEventListener('click', () => {
   const lines = [];
   lastSpectrum.results.forEach(({ f, r }) => {
     lines.push(`# ${f.name} ${lastSpectrum.kind} (${r.xunit})`);
-    lines.push('x,y');
-    r.x.forEach((x, i) => lines.push(`${x},${r.y[i]}`));
+    const T = lastSpectrum.toT;
+    lines.push(T ? 'x,y,transmittance (%)' : 'x,y');
+    r.x.forEach((x, i) => lines.push(T ? `${x},${r.y[i]},${T(r.y[i])}` : `${x},${r.y[i]}`));
     lines.push('# sticks', 'x,y');
     r.sticks.x.forEach((x, i) => lines.push(`${x},${r.sticks.y[i]}`));
   });
@@ -1378,14 +1697,29 @@ async function showOrbital(index, kind = 'mo') {
   drawSurfaces();
 }
 function clearSurfaces() {
-  surfGroup.children.forEach(m => m.geometry.dispose());
+  surfGroup.children.forEach(m => { m.geometry.dispose(); if (m.userData.screenOnly) m.material.dispose(); });
   surfGroup.clear();
+  surfOutlines = [];
   shownCube = null;
   requestRender();
 }
+// a lobe's outline: the surface pushed out along its normals by a few pixels, drawn from the inside in black
+const OUTLINE_VS = 'uniform float w; void main() { vec3 p = position + normalize(normal) * w; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }';
+const OUTLINE_FS = 'void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); }';
+function outwardSign(pos, nor) {
+  // whether the normals point away from the lobes: compare them with the direction from the mesh's center
+  let cx = 0, cy = 0, cz = 0;
+  const n = pos.length / 3;
+  for (let i = 0; i < pos.length; i += 3) { cx += pos[i]; cy += pos[i + 1]; cz += pos[i + 2]; }
+  cx /= n; cy /= n; cz /= n;
+  let dot = 0;
+  for (let i = 0; i < pos.length; i += 3) dot += (pos[i] - cx) * nor[i] + (pos[i + 1] - cy) * nor[i + 1] + (pos[i + 2] - cz) * nor[i + 2];
+  return dot >= 0 ? 1 : -1;
+}
 function drawSurfaces() {
-  surfGroup.children.forEach(m => m.geometry.dispose());
+  surfGroup.children.forEach(m => { m.geometry.dispose(); if (m.userData.screenOnly) m.material.dispose(); });
   surfGroup.clear();
+  surfOutlines = [];
   if (!shownCube) { requestRender(); return; }
   const iso = Math.abs(parseFloat($('dv-iso').value)) || 0.03;
   const op = parseFloat($('dv-opacity').value);
@@ -1399,6 +1733,13 @@ function drawSurfaces() {
     const m = new THREE.Mesh(g, new THREE.MeshPhongMaterial({ color, transparent: op < 1, opacity: op, side: THREE.DoubleSide, shininess: 40, depthWrite: op >= 1 }));
     m.renderOrder = 2;
     surfGroup.add(m);
+    if ($('dv-outline').checked) {
+      const o = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { w: { value: 0.03 } }, vertexShader: OUTLINE_VS, fragmentShader: OUTLINE_FS, side: THREE.BackSide }));
+      o.userData = { screenOnly: true, sign: outwardSign(s.positions, s.normals) };
+      o.renderOrder = 1;
+      surfGroup.add(o);
+      surfOutlines.push(o);
+    }
   }
   requestRender();
 }

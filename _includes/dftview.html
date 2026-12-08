@@ -29,8 +29,17 @@
     <button type="button" id="dv-redo" title="Redo (Ctrl+Y)">Redo</button>
     <button type="button" id="dv-clear">New molecule</button>
     <button type="button" id="dv-fit" title="Fit the molecule to the view">Center</button>
-    <label>Style <select id="dv-style"><option value="ball" selected>ball and stick</option><option value="stick">sticks</option><option value="space">space filling</option></select></label>
+    <label>Style <select id="dv-style"><option value="ball" selected>ball and stick</option><option value="cyl">CYLview</option><option value="houk">Houkmol (white, quadrants)</option><option value="stick">sticks</option><option value="space">space filling</option></select></label>
     <label><input type="checkbox" id="dv-numbers"> atom numbers</label>
+  </div>
+  <div class="dv-toolbar" aria-label="Look">
+    <label title="A dark rim around atoms and orbital lobes"><input type="checkbox" id="dv-outline"> outlines</label>
+    <label title="Two crossed lines on each atom, as in Houkmol figures"><input type="checkbox" id="dv-quadrants"> quadrant lines</label>
+    <label title="Atoms further back fade into the background">Depth fade <input type="range" id="dv-fog" min="0" max="1" step="0.05" value="0" style="width:6rem"></label>
+    <label title="Dotted lines for X–H···Y hydrogen bonds (X, Y = N, O, F)"><input type="checkbox" id="dv-hbonds"> H-bonds</label>
+    <span class="dv-group">Distance line <select id="dv-line-color" aria-label="Color of the distance line"><option value="#d62728">red</option><option value="#2ca02c">green</option><option value="#1f5fa8">blue</option><option value="#111111">black</option><option value="#ff7f0e">orange</option><option value="#9467bd">purple</option></select>
+      <select id="dv-line-kind" aria-label="Kind of line"><option value="dash">dashed, with distance</option><option value="dashonly">dashed, no label</option><option value="dot">dotted, with distance</option></select>
+      <button type="button" id="dv-line-add" title="Between the two selected atoms (Select mode): forming or breaking bonds, contacts">Add</button><button type="button" id="dv-line-clear">Clear</button></span>
   </div>
 
   <div class="dv-view" id="dv-view"><div class="dv-tip" id="dv-tip"></div><div class="dv-legend" id="dv-legend"></div></div>
@@ -41,7 +50,9 @@
      <button type="button" id="dv-from-viewer" title="The structure open in the crystal structure viewer on this page">Take from structure viewer</button>
      <button type="button" id="dv-keep-frag" style="display:none">Keep the largest molecule only</button>
      <button type="button" id="dv-save-xyz">Save .xyz</button>
-     <button type="button" id="dv-save-png">Save image (PNG)</button></p>
+     <button type="button" id="dv-save-png" title="At three times the screen resolution">Save image (PNG)</button>
+     <button type="button" id="dv-save-glb" title="A 3D model for Blender, PowerPoint or a web page; a playing vibration or an optimization is saved as its animation">Save 3D model (GLB)</button>
+     <button type="button" id="dv-save-gif" title="The playing vibration (e.g. the imaginary mode of a transition state), the optimization or trajectory on the Optimization tab, or else a turn of the molecule">Save animation (GIF)</button></p>
 
   <div class="dv-tabs" role="tablist" aria-label="Results">
     <button type="button" role="tab" data-tab="summary" aria-selected="true">Summary</button>
@@ -90,11 +101,12 @@
        <label class="dv-ramanonly">laser (nm) <input type="number" id="dv-laser" value="532" min="100" step="1" style="width:5rem"></label></p>
     <p><label>Range <input type="number" id="dv-spec-min" step="any" placeholder="auto" style="width:5.5rem"></label> to <input type="number" id="dv-spec-max" step="any" placeholder="auto" style="width:5.5rem" aria-label="Range end">
        <label><input type="checkbox" id="dv-spec-sticks" checked> sticks</label>
+       <label class="dv-ironly" title="Percent transmittance, with bands pointing down as on an FTIR spectrometer"><input type="checkbox" id="dv-spec-trans"> transmittance</label>
        <label><input type="checkbox" id="dv-spec-all"> all loaded files</label>
        <label>Experimental spectrum (two columns) <input type="file" id="dv-spec-exp" accept=".txt,.csv,.dat,.asc,.xy"></label>
        <button type="button" id="dv-spec-csv">Save CSV</button></p>
     <div id="dv-spec-plot" class="dv-plot"></div>
-    <p class="note">Click a stick to show its vibration or excited state. IR intensities are converted to molar absorptivity with the line shape; UV-Vis and ECD bands follow Gaussian's conventions (ε from f, Δε from the rotatory strength R).</p>
+    <p class="note">Click a stick to show its vibration or excited state. IR intensities are converted to molar absorptivity with the line shape; in transmittance, T = 100 · 10<sup>−ε/ε<sub>max</sub></sup>, so the strongest band reaches 10 %; UV-Vis and ECD bands follow Gaussian's conventions (ε from f, Δε from the rotatory strength R).</p>
   </section>
 
   <section class="dv-panel" data-panel="td" role="tabpanel" hidden>
