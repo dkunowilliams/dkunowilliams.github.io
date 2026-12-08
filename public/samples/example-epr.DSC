@@ -15,9 +15,9 @@ IRFMT	D
 *
 *	Data Ranges and Resolutions:
 *
-XPTS	7500
-XMIN	1700.000000
-XWID	2999.600000
+XPTS	2000
+XMIN	3280.000000
+XWID	99.950000
 *
 *	Documentational Text:
 *
@@ -40,20 +40,20 @@ OXS1    IADC
 AXS1    B0VL
 AXS2    NONE
 AXS3    
-A1CT    0.32
-A1SW    0.3
-MWFQ    9.390525e+09
-MWPW    0.002186
-AVGS    4
-SPTP    0.002
+A1CT    0.333
+A1SW    0.01
+MWFQ    9.36583e+09
+MWPW    0.0006325
+AVGS    1
+SPTP    0.00501
 RCAG    30
 RCHM    1
-B0MA    0.0004
+B0MA    5e-05
 B0MF    100000
 RCPH    0.0
 RCOF    0.0
-A1RS    7500
-RCTC    0.00064
+A1RS    2000
+RCTC    1e-05
 *
 ************************************************************
 *
@@ -65,22 +65,22 @@ RCTC    0.00064
 
 .DVC     ezcw, 1.0
 
-MetalIonsDef       True
+MetalIonsDef       False
 OrgRadicalsDef     False
 
 .DVC     fieldCtrl, 1.0
 
 AllegroMode        True
-CenterField        3200.00 G
+CenterField        3330.00 G
 Delay              0.0 s
 FieldFlyback       On
 FieldWait          Wait LED off
 GFactor            2.000000
 MeasuringHall      False
 SetToSampleG       False
-StaticFieldMon     1700.000 G
+StaticFieldMon     3280.000 G
 SweepDirection     Up
-SweepWidth         3000.0 G
+SweepWidth         100.0 G
 WidthTM            200.0 G
 
 .DVC     fieldSweep, 1.0
@@ -88,7 +88,7 @@ WidthTM            200.0 G
 
 .DVC     freqCounter, 1.0
 
-FrequencyMon       9.390525 GHz
+FrequencyMon       9.365830 GHz
 QMonitBridge       On
 
 .DVC     mwBridge, 1.0
@@ -96,17 +96,16 @@ QMonitBridge       On
 AcqFineTuning      Never
 AcqScanFTuning     Off
 AcqSliceFTuning    Off
-BridgeCalib        100.0
-Power              2.186 mW
-PowerAtten         20 dB
-QValue             4000
+BridgeCalib        44.7
+Power              0.6325 mW
+PowerAtten         25.0 dB
 
 .DVC     recorder, 1.0
 
 BaselineCorr       Off
-NbScansAcc         4
-NbScansDone        4
-NbScansToDo        4
+NbScansAcc         1
+NbScansDone        1
+NbScansToDo        1
 ReplaceMode        Off
 SmoothMode         Auto
 SmoothPoints       10
@@ -121,7 +120,7 @@ AllegroMode        True
 AllowShortCt       False
 Calibrated         True
 ConvFact           9.271e-09
-ConvTime           2.00 ms
+ConvTime           5.01 ms
 DModDetectSCT      First
 DualDetect         OFF
 EliDelay           1.0 us
@@ -133,7 +132,7 @@ Harmonic           1
 HighPass           True
 Integrator         False
 IsCalibExp         False
-ModAmp             4.000 G
+ModAmp             0.500 G
 ModFreq            100.00 kHz
 ModPhase           0.0
 ModResol           10.000
@@ -142,13 +141,13 @@ PolyCof            {2;3,9;0} 0,0.99652,0,0,0.00737177,0,0,-0.00559614,0,0,-2.882
 QuadMode           False
 ResCenter          62.5 mm
 ResLength          40 mm
-Resolution         7500
+Resolution         2000
 Resonator          1
 SctNorm            True
 SctRevision        Allegro
 SpuExtension       False
-SweepTime          15.00 s
-TimeConst          0.64 ms
+SweepTime          10.02 s
+TimeConst          0.01 ms
 TimeExp            False
 TuneCaps           38
 

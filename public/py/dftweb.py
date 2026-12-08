@@ -1064,7 +1064,7 @@ def _fchk(text, name):
     eb = sec.get("Beta Orbital Energies")
     if ea is not None:
         out["mos"] = {"alpha": (ea * HARTREE_EV).tolist(), "nocc_a": na,
-                      "beta": (eb * HARTREE_EV).tolist() if eb is not None else None, "nocc_b": nb if eb is not None else None}
+                      "beta": (eb * HARTREE_EV).tolist() if eb is not None else None, "nocc_b": nb}
     # vibrations (Gaussian 16 writes them to the fchk of a Freq job)
     if "Vib-E2" in sec and "Vib-Modes" in sec:
         nm = len(sec["Vib-Modes"]) // (3 * len(els))
@@ -1907,7 +1907,7 @@ def cmd_addh(p):
 
 
 # ------------- clean-up force field
-def _lbfgs(fg, x0, fixed_mask=None, maxiter=400, gtol=1e-3, m=8):
+def _lbfgs(fg, x0, fixed_mask=None, maxiter=400, gtol=1e-3, m=8, callback=None):
     x = x0.copy()
     f, g = fg(x)
     if fixed_mask is not None:
@@ -1957,10 +1957,12 @@ def _lbfgs(fg, x0, fixed_mask=None, maxiter=400, gtol=1e-3, m=8):
                 S.pop(0)
                 Y.pop(0)
         x, f, g = xn, fn, gn
+        if callback is not None:
+            callback(x, f, g)
     return x, f, it
 
 
-def _ff_terms(els, xyz, bonds):
+def _ff_terms(els, xyz, bonds, torsions=False):
     n = len(els)
     orders = _orders(els, xyz, bonds)
     nb = _nbrs(n, bonds)
@@ -2023,12 +2025,26 @@ def _ff_terms(els, xyz, bonds):
                 close.add((min(i, l), max(i, l)))
     rep = [(i, j) for i in range(n) for j in range(i + 1, n) if (i, j) not in close]
     rep_d = [(_cov(els[i]) + _cov(els[j])) * 1.0 + 1.25 for i, j in rep]
+    # threefold torsions about single bonds between tetrahedral centres (staggered conformations)
+    tors = []
+    if torsions:
+        for b, o in zip(bonds, orders):
+            i, j = b[0], b[1]
+            if o >= 1.5 or i in trigonal or j in trigonal or els[i] in METALS or els[j] in METALS:
+                continue
+            A = [a for a in nb[i] if a != j]
+            D = [d for d in nb[j] if d != i]
+            if not A or not D or len(nb[i]) < 3 or len(nb[j]) < 3:
+                continue
+            v = 0.06 / (len(A) * len(D))
+            tors.extend((a, i, j, d, v) for a in A for d in D if a != d)
     return (np.array(pairs, int).reshape(-1, 2), np.array(r0), np.array(k), oop,
-            np.array(rep, int).reshape(-1, 2), np.array(rep_d))
+            np.array(rep, int).reshape(-1, 2), np.array(rep_d), tors)
 
 
 def _ff_energy(x, terms, n):
-    pairs, r0, kk, oop, rep, rep_d = terms
+    pairs, r0, kk, oop, rep, rep_d = terms[:6]
+    tors = terms[6] if len(terms) > 6 else ()
     X = x.reshape(n, 3)
     g = np.zeros_like(X)
     e = 0.0
@@ -2071,6 +2087,27 @@ def _ff_energy(x, terms, n):
         g[pts[2]] += fac * gv
         g[pts[3]] += fac * gw
         g[pts[0]] -= fac * (gu + gv + gw)
+    for a, b, c, d_, v in tors:
+        # E = v (1 + cos 3 phi), phi the a-b-c-d dihedral (Blondel and Karplus gradient)
+        b1, b2, b3 = X[b] - X[a], X[c] - X[b], X[d_] - X[c]
+        n1, n2 = np.cross(b1, b2), np.cross(b2, b3)
+        l2 = float(np.dot(b2, b2))
+        q1, q2 = float(np.dot(n1, n1)), float(np.dot(n2, n2))
+        if q1 < 1e-10 or q2 < 1e-10 or l2 < 1e-10:
+            continue
+        lb = math.sqrt(l2)
+        phi = math.atan2(lb * float(np.dot(b1, n2)), float(np.dot(n1, n2)))
+        e += v * (1 + math.cos(3 * phi))
+        dE = -3 * v * math.sin(3 * phi)
+        ga = -lb / q1 * n1
+        gd = lb / q2 * n2
+        s1, s3 = float(np.dot(b1, b2)) / l2, float(np.dot(b3, b2)) / l2
+        gb = (-s1 - 1) * ga + s3 * gd
+        gc = -(ga + gb + gd)
+        g[a] += dE * ga
+        g[b] += dE * gb
+        g[c] += dE * gc
+        g[d_] += dE * gd
     return e, g.ravel()
 
 
@@ -2510,7 +2547,624 @@ def cmd_forget(p):
     return True
 
 
+
+# ---------------------------------------------------------------- mass spectra
+# isotopes: exact mass (u) and natural abundance (IUPAC/NIST); elements missing here use one peak at the mean mass
+_ISO_TEXT = """
+H 1.00782503207 .999885 2.0141017778 .000115
+He 3.0160293 .00000134 4.00260325 .99999866
+Li 6.015122795 .0759 7.01600455 .9241
+Be 9.0121822 1
+B 10.0129370 .199 11.0093054 .801
+C 12 .9893 13.0033548378 .0107
+N 14.0030740048 .99636 15.0001088982 .00364
+O 15.99491461956 .99757 16.99913170 .00038 17.9991610 .00205
+F 18.99840322 1
+Ne 19.9924401754 .9048 20.99384668 .0027 21.991385114 .0925
+Na 22.9897692809 1
+Mg 23.985041700 .7899 24.98583692 .1000 25.982592929 .1101
+Al 26.98153863 1
+Si 27.9769265325 .92223 28.976494700 .04685 29.97377017 .03092
+P 30.97376163 1
+S 31.97207100 .9499 32.97145876 .0075 33.96786690 .0425 35.96708076 .0001
+Cl 34.96885268 .7576 36.96590259 .2424
+Ar 35.967545106 .003365 37.9627324 .000632 39.9623831225 .996003
+K 38.96370668 .932581 39.96399848 .000117 40.96182576 .067302
+Ca 39.96259098 .96941 41.95861801 .00647 42.9587666 .00135 43.9554818 .02086 45.9536926 .00004 47.952534 .00187
+Sc 44.9559119 1
+Ti 45.9526316 .0825 46.9517631 .0744 47.9479463 .7372 48.9478700 .0541 49.9447912 .0518
+V 49.9471585 .0025 50.9439595 .9975
+Cr 49.9460442 .04345 51.9405075 .83789 52.9406494 .09501 53.9388804 .02365
+Mn 54.9380451 1
+Fe 53.9396105 .05845 55.9349375 .91754 56.9353940 .02119 57.9332756 .00282
+Co 58.9331950 1
+Ni 57.9353429 .680769 59.9307864 .262231 60.9310560 .011399 61.9283451 .036345 63.9279660 .009256
+Cu 62.9295975 .6915 64.9277895 .3085
+Zn 63.9291422 .48268 65.9260334 .27975 66.9271273 .04102 67.9248442 .19024 69.9253193 .00631
+Ga 68.9255736 .60108 70.9247013 .39892
+Ge 69.9242474 .2038 71.9220758 .2731 72.9234589 .0776 73.9211778 .3672 75.9214026 .0783
+As 74.9215965 1
+Se 73.9224764 .0089 75.9192136 .0937 76.9199140 .0763 77.9173091 .2377 79.9165213 .4961 81.9166994 .0873
+Br 78.9183371 .5069 80.9162906 .4931
+Kr 77.9203648 .0035 79.9163790 .0228 81.9134836 .1158 82.914136 .1149 83.911507 .5700 85.91061073 .1730
+Rb 84.911789738 .7217 86.909180527 .2783
+Sr 83.913425 .0056 85.9092602 .0986 86.9088771 .0700 87.9056121 .8258
+Y 88.9058483 1
+Zr 89.9047044 .5145 90.9056458 .1122 91.9050408 .1715 93.9063152 .1738 95.9082734 .0280
+Nb 92.9063781 1
+Mo 91.906811 .1477 93.9050883 .0923 94.9058421 .1590 95.9046795 .1668 96.9060215 .0956 97.9054082 .2419 99.907477 .0967
+Ru 95.907598 .0554 97.905287 .0187 98.9059393 .1276 99.9042195 .1260 100.9055821 .1706 101.9043493 .3155 103.905433 .1862
+Rh 102.905504 1
+Pd 101.905609 .0102 103.904036 .1114 104.905085 .2233 105.903486 .2733 107.903892 .2646 109.905153 .1172
+Ag 106.905097 .51839 108.904752 .48161
+Cd 105.906459 .0125 107.904184 .0089 109.9030021 .1249 110.9041781 .1280 111.9027578 .2413 112.9044017 .1222 113.9033585 .2873 115.904756 .0749
+In 112.904058 .0429 114.903878 .9571
+Sn 111.904818 .0097 113.902779 .0066 114.903342 .0034 115.901741 .1454 116.902952 .0768 117.901603 .2422 118.903308 .0859 119.9021947 .3258 121.903439 .0463 123.9052739 .0579
+Sb 120.9038157 .5721 122.904214 .4279
+Te 119.90402 .0009 121.9030439 .0255 122.90427 .0089 123.9028179 .0474 124.9044307 .0707 125.9033117 .1884 127.9044631 .3174 129.9062244 .3408
+I 126.904473 1
+Xe 123.905893 .000952 125.904274 .000890 127.9035313 .019102 128.9047794 .264006 129.9035080 .040710 130.9050824 .212324 131.9041535 .269086 133.9053945 .104357 135.907219 .088573
+Cs 132.905451933 1
+Ba 129.9063208 .00106 131.9050613 .00101 133.9045084 .02417 134.9056886 .06592 135.9045759 .07854 136.9058274 .11232 137.9052472 .71698
+La 137.907112 .00090 138.9063533 .99910
+Hf 173.940046 .0016 175.9414086 .0526 176.9432207 .1860 177.9436988 .2728 178.9458161 .1362 179.946550 .3508
+Ta 179.9474648 .00012 180.9479958 .99988
+W 179.946704 .0012 181.9482042 .2650 182.950223 .1431 183.9509312 .3064 185.9543641 .2843
+Re 184.952955 .3740 186.9557531 .6260
+Os 183.9524891 .0002 185.9538382 .0159 186.9557505 .0196 187.9558382 .1324 188.9581475 .1615 189.958447 .2626 191.9614807 .4078
+Ir 190.960594 .373 192.9629264 .627
+Pt 189.959932 .00014 191.961038 .00782 193.9626803 .32967 194.9647911 .33832 195.9649515 .25242 197.967893 .07163
+Au 196.9665687 1
+Hg 195.965833 .0015 197.966769 .0997 198.9682799 .1687 199.968326 .2310 200.9703023 .1318 201.970643 .2986 203.9734939 .0687
+Tl 202.9723442 .2952 204.9744275 .7048
+Pb 203.9730436 .014 205.9744653 .241 206.9758969 .221 207.9766521 .524
+Bi 208.9803987 1
+Th 232.0380553 1
+U 234.0409521 .000054 235.0439299 .007204 238.0507882 .992742
+"""
+ISOTOPES = {}
+for _line in _ISO_TEXT.strip().splitlines():
+    _f = _line.split()
+    _v = [float(x) for x in _f[1:]]
+    _m, _a = np.array(_v[0::2]), np.array(_v[1::2])
+    ISOTOPES[_f[0]] = (_m, _a / _a.sum())
+ELECTRON = 0.000548579909
+
+# the ion made from the molecule M: (label, formula change, charge per unit of z, whether z multiplies the change)
+ADDUCTS = {
+    "M+": ("[M]{z}+", {}, 1), "M-": ("[M]{z}−", {}, -1),
+    "M+H": ("[M+{z}H]{z}+", {"H": 1}, 1), "M-H": ("[M−{z}H]{z}−", {"H": -1}, -1),
+    "M+Na": ("[M+Na]+", {"Na": 1}, 1), "M+K": ("[M+K]+", {"K": 1}, 1), "M+NH4": ("[M+NH4]+", {"N": 1, "H": 4}, 1),
+    "M+Cl": ("[M+Cl]−", {"Cl": 1}, -1), "M": ("M (neutral)", {}, 0),
+}
+
+
+# common abbreviations in formulas (Pr and Ac alone are the elements; write nPr, iPr, OAc)
+ABBREV = [("Cp*", "C10H15"), ("tBu", "C4H9"), ("nBu", "C4H9"), ("iBu", "C4H9"), ("sBu", "C4H9"), ("Bu", "C4H9"),
+          ("iPr", "C3H7"), ("nPr", "C3H7"), ("Mes", "C9H11"), ("Dipp", "C12H17"), ("Ph", "C6H5"), ("Me", "CH3"),
+          ("Et", "C2H5"), ("Cy", "C6H11"), ("Cp", "C5H5"), ("Bn", "C7H7"), ("Tol", "C7H7"), ("OAc", "C2H3O2"),
+          ("OTf", "CF3SO3"), ("Tf", "CF3SO2"), ("py", "C5H5N"), ("acac", "C5H7O2"), ("cod", "C8H12"), ("THF", "C4H8O"),
+          ("MeCN", "C2H3N"), ("dppe", "C26H24P2"), ("dppf", "C34H28FeP2"), ("bpy", "C10H8N2"), ("phen", "C12H8N2")]
+
+
+def _parse_formula(text):
+    """C6H5Cl, Fe(C5H5)2, [Cu(PPh3)2]+, Cp*2Fe ... as {element: count}. Brackets nest; a trailing charge is ignored;
+    the abbreviations in ABBREV are expanded."""
+    text = re.sub(r"[\s·•.]+", "", text)
+    for k, v in sorted(ABBREV, key=lambda kv: -len(kv[0])):
+        text = re.sub(re.escape(k) + r"(?![a-z])", "(" + v + ")", text)
+    text = re.sub(r"[+\-−]\d*$|\d*[+\-−]$", "", text.rstrip("]")) if re.search(r"[+\-−]\d*\]?$|\d*[+\-−]\]?$", text) else text
+    text = text.replace("[", "(").replace("]", ")").replace("{", "(").replace("}", ")")
+    pos = 0
+
+    def group():
+        nonlocal pos
+        out = {}
+        while pos < len(text):
+            ch = text[pos]
+            if ch == "(":
+                pos += 1
+                inner = group()
+                if pos >= len(text) or text[pos] != ")":
+                    raise ValueError("Unbalanced brackets in the formula.")
+                pos += 1
+                m = re.match(r"\d+", text[pos:])
+                k = int(m.group(0)) if m else 1
+                pos += len(m.group(0)) if m else 0
+                for e, c in inner.items():
+                    out[e] = out.get(e, 0) + c * k
+            elif ch == ")":
+                return out
+            else:
+                m = re.match(r"([A-Z][a-z]?)(\d*)", text[pos:])
+                if not m:
+                    raise ValueError(f"Cannot read the formula at '{text[pos:pos + 6]}'.")
+                e = m.group(1)
+                if e not in SYMBOLS and e != "D":
+                    raise ValueError(f"Unknown element {e}.")
+                out[e] = out.get(e, 0) + (int(m.group(2)) if m.group(2) else 1)
+                pos += len(m.group(0))
+        return out
+    f = group()
+    if "D" in f:    # deuterium: kept as its own "element"
+        pass
+    if not f:
+        raise ValueError("Empty formula.")
+    return f
+
+
+def _hill(f):
+    keys = sorted(f)
+    if "C" in f:
+        keys = ["C"] + (["H"] if "H" in f else []) + sorted(k for k in f if k not in ("C", "H"))
+    return "".join(f"{k}{f[k] if f[k] != 1 else ''}" for k in keys if f[k] > 0)
+
+
+def _iso_of(el):
+    if el == "D":
+        return np.array([2.0141017778]), np.array([1.0])
+    if el in ISOTOPES:
+        return ISOTOPES[el]
+    return np.array([MASS[_z(el) - 1]]), np.array([1.0])
+
+
+def _merge(m, p, tol):
+    """Peaks closer than tol merged (abundance-weighted mass)."""
+    o = np.argsort(m)
+    m, p = m[o], p[o]
+    out_m, out_p = [], []
+    cm, cp = m[0] * p[0], p[0]
+    last = m[0]
+    for mi, pi in zip(m[1:], p[1:]):
+        if mi - last <= tol:
+            cm += mi * pi
+            cp += pi
+        else:
+            out_m.append(cm / cp)
+            out_p.append(cp)
+            cm, cp = mi * pi, pi
+        last = mi
+    out_m.append(cm / cp)
+    out_p.append(cp)
+    return np.array(out_m), np.array(out_p)
+
+
+def _convolve(a, b, tol, prune, keep):
+    m = (a[0][:, None] + b[0][None, :]).ravel()
+    p = (a[1][:, None] * b[1][None, :]).ravel()
+    s = p > prune * p.max()
+    m, p = _merge(m[s], p[s], tol)
+    if len(p) > keep:
+        top = np.argsort(p)[-keep:]
+        m, p = m[top], p[top]
+    return m, p
+
+
+def isotope_pattern(formula, tol=1e-4, prune=1e-7, keep=4000):
+    """Fine-structure isotope pattern of a formula: (masses, abundances), merged within tol u."""
+    dist = (np.array([0.0]), np.array([1.0]))
+    for el, n in formula.items():
+        if n <= 0:
+            continue
+        one = _iso_of(el)
+        # binary powers of the single-atom pattern
+        acc, base = None, one
+        while n:
+            if n & 1:
+                acc = base if acc is None else _convolve(acc, base, tol, prune, keep)
+            n >>= 1
+            if n:
+                base = _convolve(base, base, tol, prune, keep)
+        dist = _convolve(dist, acc, tol, prune, keep)
+    return dist
+
+
+def _mono(formula):
+    return sum(_iso_of(e)[0][np.argmax(_iso_of(e)[1])] * n for e, n in formula.items())
+
+
+def _avg(formula):
+    return sum(float(np.dot(*_iso_of(e))) * n for e, n in formula.items())
+
+
+def _ion(formula, adduct, z):
+    """The ion's formula and charge for a neutral formula and an adduct key."""
+    label, delta, sign = ADDUCTS[adduct]
+    zz = max(1, int(z)) if "{z}" in label else 1
+    f = dict(formula)
+    for e, c in delta.items():
+        f[e] = f.get(e, 0) + c * zz
+    if any(v < 0 for v in f.values()):
+        raise ValueError("The adduct removes more atoms than the formula has.")
+    charge = sign * zz
+    lab = label.replace("{z}H", f"{zz if zz > 1 else ''}H").replace("]{z}", "]" + (str(zz) if zz > 1 else ""))
+    return {k: v for k, v in f.items() if v}, charge, lab
+
+
+def _mz(mass, charge):
+    if charge == 0:
+        return mass
+    return (mass - charge * ELECTRON) / abs(charge)
+
+
+def _profile(m, p, fwhm, lo=None, hi=None, npts=4000):
+    """Gaussian peaks of the given FWHM (u) on a grid, the tallest at 100."""
+    lo = m.min() - 4 * fwhm - 0.5 if lo is None else lo
+    hi = m.max() + 4 * fwhm + 0.5 if hi is None else hi
+    step = max((hi - lo) / npts, fwhm / 8)
+    x = np.arange(lo, hi + step, step)
+    s = fwhm / 2.3548200450309493
+    y = np.zeros_like(x)
+    for mi, pi in zip(m, p):
+        i0, i1 = np.searchsorted(x, [mi - 5 * s, mi + 5 * s])
+        y[i0:i1] += pi * np.exp(-0.5 * ((x[i0:i1] - mi) / s) ** 2)
+    if y.max() > 0:
+        y *= 100 / y.max()
+    return x, y
+
+
+def _centroids(m, p, fwhm):
+    """The peaks an instrument of this resolution would report: neighbours within FWHM/2 merged."""
+    cm, cp = _merge(m, p, fwhm / 2)
+    cp = cp * 100 / cp.max()
+    keep = cp >= 0.01
+    return cm[keep], cp[keep]
+
+
+def _fwhm_at(mz, p):
+    if p.get("resolution_kind") == "power":
+        return max(mz / max(float(p.get("resolution", 20000)), 1.0), 1e-5)
+    return max(float(p.get("resolution", 0.1)), 1e-5)
+
+
+def _formula_of(els, idx=None):
+    f = {}
+    for i in (range(len(els)) if idx is None else idx):
+        f[els[i]] = f.get(els[i], 0) + 1
+    return f
+
+
+def _ion_record(f, adduct, z, p, atoms=None, ways=1):
+    fi, charge, lab = _ion(f, adduct, z)
+    m, a = isotope_pattern(fi)
+    mz = np.array([_mz(x, charge) for x in m])
+    top = int(np.argmax(a))
+    return {"formula": _hill(f), "ion": lab.replace("M", _hill(f)) if lab != "M (neutral)" else _hill(f), "ion_formula": _hill(fi),
+            "charge": charge, "mono": _mz(_mono(fi), charge), "most": float(mz[top]), "avg": _mz(_avg(fi), charge),
+            "nominal": int(round(_mz(sum(round(_iso_of(e)[0][np.argmax(_iso_of(e)[1])]) * n for e, n in fi.items()), charge) if charge else sum(round(_iso_of(e)[0][np.argmax(_iso_of(e)[1])]) * n for e, n in fi.items()))),
+            "atoms": atoms, "ways": ways, "_m": mz, "_p": a}
+
+
+def _fragments_by_bonds(n, bonds, max_single, max_multi, limit=200000):
+    """Atom sets left when up to max_single single and max_multi multiple bonds are cut: {frozenset: ways}."""
+    from itertools import combinations
+    single = [k for k, b in enumerate(bonds) if (b[2] if len(b) > 2 else 1) < 1.5]
+    multi = [k for k, b in enumerate(bonds) if (b[2] if len(b) > 2 else 1) >= 1.5]
+    found = {}
+    count = 0
+
+    def comps(cut):
+        parent = list(range(n))
+
+        def find(a):
+            while parent[a] != a:
+                parent[a] = parent[parent[a]]
+                a = parent[a]
+            return a
+        for k, b in enumerate(bonds):
+            if k in cut:
+                continue
+            ra, rb = find(b[0]), find(b[1])
+            if ra != rb:
+                parent[ra] = rb
+        groups = {}
+        for a in range(n):
+            groups.setdefault(find(a), []).append(a)
+        return [frozenset(g) for g in groups.values()]
+    for ns in range(0, max_single + 1):
+        for nm in range(0, max_multi + 1):
+            if ns + nm == 0:
+                continue
+            for cs in combinations(single, ns):
+                for cm_ in combinations(multi, nm):
+                    count += 1
+                    if count > limit:
+                        raise ValueError(f"More than {limit} ways to cut the bonds: allow fewer cut bonds.")
+                    for g in comps(set(cs) | set(cm_)):
+                        if len(g) < n:
+                            found[g] = found.get(g, 0) + 1
+    return found
+
+
+def _formulas_for_peak(total, target, tol, adduct, z, limit=3_000_000):
+    """Every sub-formula of `total` whose ion falls within target ± tol (monoisotopic m/z)."""
+    els = sorted(total, key=lambda e: -_iso_of(e)[0][np.argmax(_iso_of(e)[1])])
+    label, delta, sign = ADDUCTS[adduct]
+    zz = max(1, int(z)) if "{z}" in label else 1
+    charge = sign * zz
+    dmass = sum(_iso_of(e)[0][np.argmax(_iso_of(e)[1])] * c * zz for e, c in delta.items())
+    # neutral mass window for the fragment itself
+    if charge:
+        lo_n = (target - tol) * abs(charge) + charge * ELECTRON - dmass
+        hi_n = (target + tol) * abs(charge) + charge * ELECTRON - dmass
+    else:
+        lo_n, hi_n = target - tol - dmass, target + tol - dmass
+    masses = np.array([0.0])
+    counts = np.zeros((1, 0), int)
+    for k, e in enumerate(els):
+        me = _iso_of(e)[0][np.argmax(_iso_of(e)[1])]
+        rest = sum(_iso_of(x)[0][np.argmax(_iso_of(x)[1])] * total[x] for x in els[k + 1:])
+        ks = np.arange(total[e] + 1)
+        mm = (masses[:, None] + ks[None, :] * me).ravel()
+        cc = np.repeat(counts, len(ks), axis=0)
+        cc = np.hstack([cc, np.tile(ks, len(masses))[:, None]])
+        ok = (mm <= hi_n) & (mm + rest >= lo_n)
+        masses, counts = mm[ok], cc[ok]
+        if len(masses) > limit:
+            raise ValueError("Too many formulas: narrow the tolerance.")
+    ok = (masses >= lo_n) & (masses <= hi_n)
+    out = []
+    for row in counts[ok]:
+        f = {e: int(c) for e, c in zip(els, row) if c}
+        if f:
+            out.append(f)
+    return out
+
+
+def cmd_massspec(p):
+    """Isotope patterns of the molecular ion or of fragment ions (bonds cut), or the formulas behind a peak."""
+    adduct = p.get("adduct", "M+")
+    if adduct not in ADDUCTS:
+        raise ValueError("Unknown ion type.")
+    z = int(p.get("z", 1) or 1)
+    els, bonds = None, None
+    if p.get("formula"):
+        total = _parse_formula(p["formula"])
+    else:
+        els, xyz, bonds = _unpack(p)
+        if not els:
+            raise ValueError("Build or load a molecule, or type a formula.")
+        if not bonds:
+            bonds = [[b[0], b[1], 1.0] for b in bonds_of(els, xyz)]
+        total = _formula_of(els)
+    mode = p.get("mode", "molecular")
+    warnings = []
+    missing = sorted(e for e in total if e not in ISOTOPES and e != "D")
+    if missing:
+        warnings.append("No isotope data for " + ", ".join(missing) + ": one peak at the mean atomic mass.")
+    ions = []
+    if mode == "molecular":
+        ions.append(_ion_record(total, adduct, z, p, atoms=None))
+    elif mode == "fragments":
+        if els is None:
+            raise ValueError("Fragments need a structure (bonds), not a typed formula.")
+        found = _fragments_by_bonds(len(els), bonds, int(p.get("max_single", 2)), int(p.get("max_multi", 0)))
+        by_formula = {}
+        for g, ways in found.items():
+            key = _hill(_formula_of(els, g))
+            if key not in by_formula:
+                by_formula[key] = [sorted(g), 0]
+            by_formula[key][1] += ways
+        ions.append(_ion_record(total, adduct, z, p, atoms=None))
+        for key, (atoms, ways) in by_formula.items():
+            ions.append(_ion_record(_formula_of(els, atoms), adduct, z, p, atoms=atoms, ways=ways))
+        if p.get("peak") not in (None, ""):
+            t, tol = float(p["peak"]), float(p.get("tol", 0.5))
+            ions = [r for r in ions if np.any(np.abs(r["_m"] - t) <= tol)]
+    elif mode == "peak":
+        t, tol = float(p["peak"]), float(p.get("tol", 0.01))
+        for f in _formulas_for_peak(total, t, tol, adduct, z):
+            ions.append(_ion_record(f, adduct, z, p))
+        ions.sort(key=lambda r: abs(r["mono"] - t))
+        ions = ions[:500]
+    else:
+        raise ValueError("Unknown mode.")
+    if mode != "peak":
+        ions.sort(key=lambda r: -r["mono"])
+    # the spectrum: the selected ion (or, for fragments, all of them with equal weight)
+    show = p.get("show")
+    picked = [ions[int(show)]] if show is not None and 0 <= int(show) < len(ions) else (ions if mode == "fragments" else ions[:1])
+    spec = None
+    if picked:
+        M = np.concatenate([r["_m"] for r in picked])
+        P = np.concatenate([r["_p"] / r["_p"].sum() for r in picked])
+        fwhm = _fwhm_at(float(np.average(M, weights=P)), p)
+        x, y = _profile(M, P, fwhm, npts=6000 if len(picked) > 1 else 3000)
+        cm, cp = _centroids(M, P, fwhm)
+        spec = {"x": x.tolist(), "y": y.tolist(), "sticks": {"x": cm.tolist(), "y": cp.tolist()}, "fwhm": fwhm}
+    table = [{k: v for k, v in r.items() if not k.startswith("_")} for r in ions]
+    if len(ions) == 1 and spec:
+        table[0]["peaks"] = [[float(a), float(b)] for a, b in zip(spec["sticks"]["x"], spec["sticks"]["y"]) if b >= 0.1][:200]
+    return {"ions": table, "spectrum": spec, "warnings": warnings, "formula": _hill(total)}
+
+
+# ---------------------------------------------------------------- collision diameter
+def _rotation(v):
+    """Rotation matrix from a rotation vector."""
+    th = float(np.linalg.norm(v))
+    if th < 1e-12:
+        return np.eye(3)
+    k = v / th
+    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    return np.eye(3) + math.sin(th) * K + (1 - math.cos(th)) * K @ K
+
+
+def _box(X, r, R):
+    Y = X @ R.T
+    return (Y + r[:, None]).max(0) - (Y - r[:, None]).min(0)
+
+
+def _nelder_mead(f, x0, step=0.3, iters=300, tol=1e-9):
+    n = len(x0)
+    pts = [np.array(x0, float)] + [np.array(x0, float) + step * np.eye(n)[i] for i in range(n)]
+    vals = [f(q) for q in pts]
+    for _ in range(iters):
+        o = np.argsort(vals)
+        pts, vals = [pts[i] for i in o], [vals[i] for i in o]
+        if abs(vals[-1] - vals[0]) < tol * (abs(vals[0]) + 1e-12):
+            break
+        c = np.mean(pts[:-1], axis=0)
+        xr = c + (c - pts[-1])
+        fr = f(xr)
+        if fr < vals[0]:
+            xe = c + 2 * (c - pts[-1])
+            fe = f(xe)
+            pts[-1], vals[-1] = (xe, fe) if fe < fr else (xr, fr)
+        elif fr < vals[-2]:
+            pts[-1], vals[-1] = xr, fr
+        else:
+            xc = c + 0.5 * (pts[-1] - c)
+            fc = f(xc)
+            if fc < vals[-1]:
+                pts[-1], vals[-1] = xc, fc
+            else:
+                pts = [pts[0] + 0.5 * (q - pts[0]) for q in pts]
+                vals = [f(q) for q in pts]
+    i = int(np.argmin(vals))
+    return pts[i], vals[i]
+
+
+def _projected_area(X, r, normal, h=0.02):
+    """Area of the union of the atoms' discs seen along `normal` (Å²), on a grid of spacing h."""
+    nrm = normal / np.linalg.norm(normal)
+    a = np.cross(nrm, [1.0, 0, 0] if abs(nrm[0]) < 0.9 else [0, 1.0, 0])
+    a /= np.linalg.norm(a)
+    b = np.cross(nrm, a)
+    U = np.stack([X @ a, X @ b], 1)
+    lo, hi = (U - r[:, None]).min(0), (U + r[:, None]).max(0)
+    h = max(h, float(np.max(hi - lo)) / 1500)
+    gx = np.arange(lo[0], hi[0] + h, h)
+    gy = np.arange(lo[1], hi[1] + h, h)
+    G = np.zeros((len(gx), len(gy)), bool)
+    for (u, v), ri in zip(U, r):
+        i0, i1 = np.searchsorted(gx, [u - ri, u + ri])
+        j0, j1 = np.searchsorted(gy, [v - ri, v + ri])
+        if i1 <= i0 or j1 <= j0:
+            continue
+        dx = gx[i0:i1, None] - u
+        dy = gy[None, j0:j1] - v
+        G[i0:i1, j0:j1] |= dx * dx + dy * dy <= ri * ri
+    return float(G.sum()) * h * h
+
+
+def cmd_colldiam(p):
+    """Collision diameter after Chemcraft (Sharipov): the box of least volume around the atoms' van der Waals spheres;
+    sigma = (A B C)^(1/3). Also the box faces' areas and, with a direction, the area the molecule covers seen along it."""
+    els, xyz, _ = _unpack(p)
+    if not els:
+        raise ValueError("Build or load a molecule first.")
+    r = np.array([float(v) for v in p["radii"]])
+    X = xyz - xyz.mean(0)
+    vol = lambda v: float(np.prod(_box(X, r, _rotation(v))))
+    starts = [np.zeros(3)]
+    if len(els) > 2:
+        w, V = np.linalg.eigh(np.cov(X.T) + 1e-9 * np.eye(3))
+        if np.linalg.det(V) < 0:
+            V[:, 0] *= -1
+        # the rotation vector of the principal axes
+        ang = math.acos(max(-1.0, min(1.0, (np.trace(V.T) - 1) / 2)))
+        if ang > 1e-6:
+            ax = np.array([V.T[2, 1] - V.T[1, 2], V.T[0, 2] - V.T[2, 0], V.T[1, 0] - V.T[0, 1]]) / (2 * math.sin(ang)) if abs(math.sin(ang)) > 1e-6 else np.array([1.0, 0, 0])
+            starts.append(ax * ang)
+    rng = np.random.default_rng(3)
+    for _ in range(24):
+        q = rng.normal(size=4)
+        q /= np.linalg.norm(q)
+        ang = 2 * math.acos(min(1.0, abs(q[0])))
+        ax = q[1:] / (np.linalg.norm(q[1:]) or 1)
+        starts.append(ax * ang)
+    best = None
+    for s in sorted(starts, key=vol)[:8]:
+        v, f = _nelder_mead(vol, s)
+        if best is None or f < best[1]:
+            best = (v, f)
+    R = _rotation(best[0])
+    edges = _box(X, r, R)
+    order = np.argsort(edges)[::-1]
+    edges, axes = edges[order], R[order]
+    Y = X @ axes.T
+    center = ((Y + r[:, None]).max(0) + (Y - r[:, None]).min(0)) / 2
+    out = {"edges": edges.tolist(), "sigma": float(np.prod(edges)) ** (1 / 3), "volume": float(np.prod(edges)),
+           "axes": axes.tolist(), "center": (center @ axes + xyz.mean(0)).tolist(),
+           "faces": [float(edges[0] * edges[1]), float(edges[0] * edges[2]), float(edges[1] * edges[2])],
+           "areas_along_axes": [_projected_area(X, r, axes[k]) for k in range(3)]}
+    sel = [int(i) for i in (p.get("selection") or [])]
+    if len(sel) >= 3:
+        P = xyz[sel] - xyz[sel].mean(0)
+        normal = np.linalg.svd(P)[2][2]
+        out["plane_area"] = _projected_area(X, r, normal)
+        out["plane_atoms"] = len(sel)
+    elif len(sel) == 2:
+        out["axis_area"] = _projected_area(X, r, xyz[sel[1]] - xyz[sel[0]])
+    return out
+
+
+# ---------------------------------------------------------------- force-field optimization
+def cmd_optimize(p):
+    """A force-field geometry optimization (the clean-up force field with torsions), kept step by step so it can be
+    viewed like an optimization from Gaussian or ORCA. Not a quantum-chemical optimization."""
+    els, xyz, bonds = _unpack(p)
+    n = len(els)
+    if n < 2:
+        raise ValueError("Build or load a molecule first.")
+    if not bonds:
+        bonds = [[b[0], b[1], 1.0] for b in bonds_of(els, xyz)]
+    fixed = set(int(i) for i in (p.get("fixed") or []))
+    mask = np.zeros(3 * n, bool)
+    for i in fixed:
+        mask[3 * i:3 * i + 3] = True
+    x = xyz.ravel().copy()
+    frames = []
+    gtol = float(p.get("gtol", 2e-4))
+
+    def record(xv, f, g):
+        gg = g.copy()
+        gg[mask] = 0
+        frames.append((xv.copy(), f, float(np.max(np.abs(gg))) if len(gg) else 0.0))
+    terms = None
+    total_it = 0
+    for rnd in range(4):
+        terms = _ff_terms(els, x.reshape(n, 3), bonds, torsions=True)
+        fg = lambda v: _ff_energy(v, terms, n)
+        f0, g0 = fg(x)
+        if rnd == 0:
+            record(x, f0, g0)
+        x, e, it = _lbfgs(fg, x, mask, maxiter=int(p.get("maxiter", 600)), gtol=gtol, callback=record)
+        total_it += it
+        if it == 0:
+            break
+    f, g = _ff_energy(x, terms, n)
+    g[mask] = 0
+    gmax = float(np.max(np.abs(g)))
+    converged = gmax < gtol * 1.01
+    # at most 120 steps kept, always the first and the last
+    if len(frames) > 120:
+        idx = sorted(set(np.linspace(0, len(frames) - 1, 120).round().astype(int).tolist()))
+        frames = [frames[i] for i in idx]
+    frames[-1] = (x.copy(), f, gmax)
+    name = p.get("name", "molecule") + " (force field)"
+    out = _empty("Force field", name)
+    out["elements"] = list(els)
+    out["energy_unit"] = "ff"
+    out["steps"] = [{"elements": list(els), "xyz": fr[0].reshape(n, 3).tolist(), "energy": fr[1],
+                     "conv": [{"item": "MAX gradient", "value": fr[2], "threshold": gtol, "ok": fr[2] < gtol * 1.01}]}
+                    for fr in frames]
+    out["energies"] = [s["energy"] for s in out["steps"]]
+    out["opt"] = {"converged": bool(converged)}
+    out["terminated"] = True
+    out["route"] = "force-field optimization (bonds, angles, planarity, torsions, repulsion)"
+    if not converged:
+        out["warnings"].append(f"Stopped after {total_it} iterations with a largest gradient of {gmax:.2e}.")
+    out["warnings"].append("A force-field geometry: a starting point for a DFT optimization, not a result.")
+    for st in out["steps"]:
+        st["bonds"] = None
+    out["steps"][-1]["bonds"] = [[b[0], b[1], b[2] if len(b) > 2 else 1.0] for b in bonds]
+    _FILES[name] = out
+    return out
+
+
 COMMANDS = {"read": cmd_read, "orbital": cmd_orbital, "spectrum": cmd_spectrum, "input": cmd_input,
             "options": cmd_options, "attach": cmd_attach, "addh": cmd_addh, "clean": cmd_clean,
             "setgeom": cmd_setgeom, "measure": cmd_measure, "fragments": cmd_fragments, "fragment": cmd_fragment,
-            "smiles": cmd_smiles, "bonds": cmd_bonds, "displace": cmd_displace, "forget": cmd_forget}
+            "smiles": cmd_smiles, "bonds": cmd_bonds, "displace": cmd_displace, "forget": cmd_forget,
+            "massspec": cmd_massspec, "colldiam": cmd_colldiam, "optimize": cmd_optimize}

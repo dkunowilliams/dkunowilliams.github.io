@@ -40,7 +40,7 @@ description: Tools of Derek Kuno-Williams.
 </details>
 
 <details class="disclosure tool" id="tool-dft">
-  <summary><span class="role">DFT input builder and output viewer</span><span class="org">Build molecules in 3D (draw atoms and bonds, attach groups and ligands, add hydrogens, clean up, SMILES) or open .xyz, .cif and .res files, write Gaussian and ORCA input files, and view Gaussian and ORCA results: optimization steps, animated vibrations, IR, Raman, UV-Vis and ECD spectra, TD-DFT excited states, molecular orbitals from .fchk, Molden or ORCA output files, charges and thermochemistry, with CYLview-style figures saved as PNG, GLB 3D models or GIF animations.</span></summary>
+  <summary><span class="role">DFT input builder and output viewer</span><span class="org">Build molecules in 3D (draw atoms and bonds, attach groups and ligands, add hydrogens, clean up, SMILES) or open .xyz, .cif and .res files, write Gaussian and ORCA input files, and view Gaussian and ORCA results: optimization steps, animated vibrations, IR, Raman, UV-Vis and ECD spectra, TD-DFT excited states, molecular orbitals from .fchk, Molden or ORCA output files, charges and thermochemistry, mass spectra (isotope patterns, fragment ions) and collision diameters, a force-field optimizer, with CYLview-style figures saved as PNG, GLB 3D models or GIF animations.</span></summary>
   {% include dftview.html %}
 </details>
 

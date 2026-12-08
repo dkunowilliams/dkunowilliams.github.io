@@ -14,7 +14,9 @@
       <button type="button" class="dv-mode" data-mode="draw" aria-pressed="false" title="Click empty space for a new atom, an atom to bond a new one to it, drag between atoms for a bond, click a bond to change its order, Shift-click an atom to change its element (D)">Draw</button>
       <button type="button" class="dv-mode" data-mode="fragment" aria-pressed="false" title="Click an atom (a hydrogen is replaced) to attach the chosen group or ligand (F)">Fragment</button>
       <button type="button" class="dv-mode" data-mode="delete" aria-pressed="false" title="Click an atom or a bond to delete it (X)">Delete</button>
+      <button type="button" class="dv-mode" data-mode="move" aria-pressed="false" title="Drag an atom, the selected atoms or a whole molecule; Shift-drag turns it about its centre, Alt-drag moves it nearer or further (M)">Move</button>
     </span>
+    <label class="dv-group" title="What Move mode drags">Move <select id="dv-move-what"><option value="atom">atom</option><option value="selection">selected atoms</option><option value="molecule" selected>molecule</option></select></label>
     <span class="dv-group" id="dv-elements" aria-label="Element"></span>
     <label class="dv-group">Element <select id="dv-element" aria-label="Element to draw"></select></label>
     <span class="dv-group" aria-label="Bond order">Bond
@@ -24,6 +26,7 @@
   <div class="dv-toolbar">
     <button type="button" id="dv-addh" title="Hydrogens on open valences (bond orders as drawn)">Add H</button>
     <button type="button" id="dv-clean" title="A quick force-field clean-up of bond lengths and angles">Clean up</button>
+    <button type="button" id="dv-optimize" title="A force-field geometry optimization to convergence, with torsions; its steps open on the Optimization tab">Optimize</button>
     <label><input type="checkbox" id="dv-fix-sel"> keep selected atoms fixed</label>
     <button type="button" id="dv-undo" title="Undo (Ctrl+Z)">Undo</button>
     <button type="button" id="dv-redo" title="Redo (Ctrl+Y)">Redo</button>
@@ -43,7 +46,7 @@
   </div>
 
   <div class="dv-view" id="dv-view"><div class="dv-tip" id="dv-tip"></div><div class="dv-legend" id="dv-legend"></div></div>
-  <p class="note">Drag to rotate, Shift-drag to spin, scroll to zoom, right-drag to move. Keys: S, D, F, X switch the mouse mode; Delete removes the selected atoms; Ctrl+Z undoes.</p>
+  <p class="note">Drag to rotate, Shift-drag to spin, scroll to zoom, ⌘-drag (Ctrl-drag) or right-drag to move the view. In Move mode, drag atoms or molecules (Shift-drag turns them); click atoms to select them, and a selected atom drags the selection on its own, apart from its molecule (bonds stretched too far break, close contacts bond). Keys: S, D, F, X, M switch the mouse mode; Delete removes the selected atoms; Ctrl+Z undoes.</p>
   <p id="dv-measure" class="dv-measure" role="status"></p>
   <p><label>SMILES <input type="text" id="dv-smiles" placeholder="e.g. c1ccccc1O" spellcheck="false" autocomplete="off" style="width:16rem"></label>
      <button type="button" id="dv-smiles-go">Build from SMILES</button>
@@ -52,7 +55,10 @@
      <button type="button" id="dv-save-xyz">Save .xyz</button>
      <button type="button" id="dv-save-png" title="At three times the screen resolution">Save image (PNG)</button>
      <button type="button" id="dv-save-glb" title="A 3D model for Blender, PowerPoint or a web page; a playing vibration or an optimization is saved as its animation">Save 3D model (GLB)</button>
-     <button type="button" id="dv-save-gif" title="The playing vibration (e.g. the imaginary mode of a transition state), the optimization or trajectory on the Optimization tab, or else a turn of the molecule">Save animation (GIF)</button></p>
+     <button type="button" id="dv-save-gif" title="The playing vibration (e.g. the imaginary mode of a transition state), the optimization or trajectory on the Optimization tab, or else a turn of the molecule">Save animation (GIF)</button>
+     <label title="Turn the molecule about the vertical axis of the view, here and in saved GLB and GIF animations"><input type="checkbox" id="dv-anim-spin"> spin</label>
+     <label title="Degrees per second; a full turn takes 360 ÷ this">speed <input type="range" id="dv-spin-speed" min="5" max="180" step="5" value="45" style="width:7rem"></label> <span id="dv-spin-label">8 s per turn</span>
+     <label title="Longer side of the saved GIF at 600 dpi; the structure is framed tightly, drawn at up to twice this and scaled down, and each frame gets its own 256 colors">GIF <select id="dv-gif-width"><option value="600">1 in (600 px)</option><option value="1200" selected>2 in (1200 px)</option><option value="1800">3 in (1800 px)</option><option value="2400">4 in (2400 px)</option></select> at 600 dpi</label></p>
 
   <div class="dv-tabs" role="tablist" aria-label="Results">
     <button type="button" role="tab" data-tab="summary" aria-selected="true">Summary</button>
@@ -62,6 +68,8 @@
     <button type="button" role="tab" data-tab="td" aria-selected="false">Excited states</button>
     <button type="button" role="tab" data-tab="mo" aria-selected="false">Orbitals</button>
     <button type="button" role="tab" data-tab="charges" aria-selected="false">Charges</button>
+    <button type="button" role="tab" data-tab="ms" aria-selected="false">Mass spectrum</button>
+    <button type="button" role="tab" data-tab="size" aria-selected="false">Size</button>
     <button type="button" role="tab" data-tab="input" aria-selected="false">Input file</button>
   </div>
 
@@ -100,6 +108,7 @@
        <label class="dv-ramanonly">Raman <select id="dv-raman-mode"><option value="activity">activities</option><option value="intensity">intensities</option></select></label>
        <label class="dv-ramanonly">laser (nm) <input type="number" id="dv-laser" value="532" min="100" step="1" style="width:5rem"></label></p>
     <p><label>Range <input type="number" id="dv-spec-min" step="any" placeholder="auto" style="width:5.5rem"></label> to <input type="number" id="dv-spec-max" step="any" placeholder="auto" style="width:5.5rem" aria-label="Range end">
+       <label title="Lorentzian or Gaussian bands of the width set above; off shows the lines alone"><input type="checkbox" id="dv-spec-broaden" checked> broaden lines</label>
        <label><input type="checkbox" id="dv-spec-sticks" checked> sticks</label>
        <label class="dv-ironly" title="Percent transmittance, with bands pointing down as on an FTIR spectrometer"><input type="checkbox" id="dv-spec-trans"> transmittance</label>
        <label><input type="checkbox" id="dv-spec-all"> all loaded files</label>
@@ -126,8 +135,35 @@
        <label>Colors <input type="color" id="dv-col-pos" value="#2f6fd6" aria-label="Positive lobe color"> <input type="color" id="dv-col-neg" value="#d6452f" aria-label="Negative lobe color"></label>
        <label>Opacity <input type="range" id="dv-opacity" min="0.2" max="1" step="0.05" value="0.8"></label>
        <button type="button" id="dv-cube-save">Save cube</button></p>
-    <div id="dv-mo-plot" class="dv-plot dv-plot-tall"></div>
-    <p class="note">Click a level to show the orbital. Orbitals need the job's <code>.fchk</code> (<code>formchk name.chk</code>), a Molden file, or an ORCA output run with <code>! PrintBasis PrintMOs</code>; other ORCA and Gaussian outputs list only the orbital energies.</p>
+    <p><label>View <select id="dv-mo-view"><option value="frontier" selected>frontier orbitals (HOMO−4 to LUMO+4)</option><option value="wide">HOMO−10 to LUMO+10</option><option value="occupied">occupied</option><option value="all">all orbitals</option><option value="custom" disabled>custom (zoomed)</option></select></label>
+       <button type="button" id="dv-mo-svg">Save diagram (SVG)</button></p>
+    <div id="dv-mo-levels" class="dv-levels" role="img" aria-label="Orbital energy diagram"></div>
+    <p class="note">Each orbital is a line at its energy (eV left, hartree right); occupied levels carry their electrons, levels within 0.02 eV sit side by side, and an unrestricted file has α and β columns. Hover for details, click a level to show the orbital, ⌘-scroll (Ctrl-scroll) or pinch to zoom, drag to move along the energies. Orbitals need the job's <code>.fchk</code> (<code>formchk name.chk</code>), a Molden file, or an ORCA output run with <code>! PrintBasis PrintMOs</code>; other ORCA and Gaussian outputs list only the orbital energies.</p>
+  </section>
+
+  <section class="dv-panel" data-panel="ms" role="tabpanel" hidden>
+    <p><label>Of <select id="dv-ms-source"><option value="mol">the molecule in the viewer</option><option value="formula">a formula</option></select></label>
+       <input type="text" id="dv-ms-formula" placeholder="e.g. [Cu(PPh3)2]+ or C10H12O2" spellcheck="false" autocomplete="off" style="width:14rem" aria-label="Formula">
+       <label>Ion <select id="dv-ms-adduct"><option value="M+">[M]ᶻ⁺ (electrons removed)</option><option value="M+H">[M+zH]ᶻ⁺</option><option value="M+Na">[M+Na]⁺</option><option value="M+K">[M+K]⁺</option><option value="M+NH4">[M+NH₄]⁺</option><option value="M-">[M]ᶻ⁻ (electrons added)</option><option value="M-H">[M−zH]ᶻ⁻</option><option value="M+Cl">[M+Cl]⁻</option><option value="M">neutral M</option></select></label>
+       <label>z <input type="number" id="dv-ms-z" value="1" min="1" max="10" step="1" style="width:3.5rem"></label></p>
+    <p><label>Calculate <select id="dv-ms-mode"><option value="molecular">the molecular ion</option><option value="fragments">fragment ions (bonds cut)</option><option value="peak">formulas for a peak</option></select></label>
+       <span class="dv-ms-frag">cutting up to <input type="number" id="dv-ms-single" value="2" min="1" max="3" step="1" style="width:3rem" aria-label="Single bonds cut"> single and <input type="number" id="dv-ms-multi" value="0" min="0" max="1" step="1" style="width:3rem" aria-label="Multiple bonds cut"> multiple bonds</span>
+       <span class="dv-ms-peak">peak m/z <input type="number" id="dv-ms-peak" step="any" style="width:6.5rem" aria-label="Peak m/z"> ± <input type="number" id="dv-ms-tol" step="any" value="0.01" min="0" style="width:4.5rem" aria-label="Tolerance"></span></p>
+    <p><label>Resolution <select id="dv-ms-res-kind"><option value="fwhm">peak width (FWHM, u)</option><option value="power">resolving power m/Δm</option></select></label>
+       <input type="number" id="dv-ms-res" value="0.5" step="any" min="0" style="width:6rem" aria-label="Resolution">
+       <button type="button" id="dv-ms-go">Calculate</button>
+       <button type="button" id="dv-ms-csv">Save CSV</button></p>
+    <div id="dv-ms-plot" class="dv-plot"></div>
+    <div id="dv-ms-table" class="dv-scroll"></div>
+    <p class="note">Isotope patterns from natural abundances (IUPAC), with fine structure merged within 10⁻⁴ u, then Gaussian peaks of the chosen width. Fragments are the pieces left when bonds are cut, without rearrangements or hydrogen shifts; click a row to see its pattern and its atoms. Formulas may use Ph, Me, Et, iPr, tBu, Cy, Mes, Cp, Cp*, OAc, OTf, py, MeCN and similar.</p>
+  </section>
+
+  <section class="dv-panel" data-panel="size" role="tabpanel" hidden>
+    <p><label>Radii <select id="dv-size-radii"><option value="alvarez">van der Waals, Alvarez (2013) where tabulated, else Bondi</option><option value="bondi">van der Waals, Bondi (1964)</option></select></label>
+       <button type="button" id="dv-size-go">Calculate</button>
+       <label><input type="checkbox" id="dv-size-box" checked> show the box</label></p>
+    <div id="dv-size-out"></div>
+    <p class="note">The collision diameter as Chemcraft computes it (after Sharipov): the box of least volume enclosing the atoms' van der Waals spheres, σ = (A·B·C)<sup>1/3</sup>, a Lennard-Jones σ estimate for transport and kinetics. Select three or more atoms first for the area the molecule covers seen perpendicular to their plane (two atoms: along their axis).</p>
   </section>
 
   <section class="dv-panel" data-panel="charges" role="tabpanel" hidden>
