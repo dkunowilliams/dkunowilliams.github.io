@@ -1286,10 +1286,14 @@ $('dv-anim-spin').addEventListener('change', () => { if ($('dv-anim-spin').check
 $('dv-spin-speed').addEventListener('input', updateSpinLabel);
 
 // The GIF: the structure is framed tightly (with room for the whole turn or vibration) and drawn at the chosen
-// size at 600 dpi, supersampled and scaled down for smooth edges. Each frame gets its own 256 colors, picked by
+// size at 1200 dpi, supersampled and scaled down for smooth edges. Each frame gets its own 256 colors, picked by
 // median cut from the frame's full 24-bit colors (finer than gifenc's own 16-bit quantizer, so shaded spheres do
-// not band), and is encoded at once, so long animations do not hold every frame in memory; about 25 frames a second.
+// not band), and is encoded at once, so long animations do not hold every frame in memory. 50 frames a second, the
+// fastest GIF timing browsers play as written (a 20 ms delay; shorter ones are slowed to 100 ms); optimization
+// steps are blended in between so the motion is smooth too.
 const GIF_LIB = 'https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js';
+// lets the page update between frames; a message, unlike setTimeout, is not slowed to once a second in a background tab
+const yieldNow = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
 function medianCutPalette(px, size = 256) {
   // a histogram of the frame's colors (sampled for big frames), white kept apart as the background
   const step = Math.max(1, Math.floor(px.length / 4 / 400000));
@@ -1380,28 +1384,36 @@ $('dv-save-gif').addEventListener('click', async () => {
   const probe = animationFrames(2);
   const turnAlone = !probe;               // no vibration or optimization: a turn of the molecule
   const doSpin = spin || turnAlone;
-  const FPS = 25;
+  const FPS = 50, MAXN = 900;
+  const frames = t => Math.round(Math.min(MAXN, Math.max(48, t * FPS)));
   let n, cycles = 1, anim = null, seconds;
-  if (!probe) { n = Math.round(Math.min(240, Math.max(24, P * FPS))); seconds = P; } // one turn at the slider's speed
+  if (!probe) { n = frames(P); seconds = P; } // one turn at the slider's speed
   else if (probe.loop) {
     cycles = doSpin ? Math.max(1, Math.round(P / probe.seconds)) : 1;
     seconds = doSpin ? P : probe.seconds;
-    n = Math.round(Math.min(240, Math.max(24, seconds * FPS)));
-    anim = animationFrames(Math.max(12, Math.round(n / cycles)));
+    n = frames(seconds);
+    anim = animationFrames(Math.max(24, Math.round(n / cycles)));
   } else {
     anim = probe;
     seconds = doSpin ? Math.max(P, anim.seconds) : anim.seconds;
-    n = doSpin ? Math.round(Math.min(240, Math.max(24, seconds * FPS))) : anim.frames.length;
+    n = Math.max(anim.frames.length, frames(seconds));
   }
   const L = anim ? anim.frames.length : 0;
-  const frameAt = k => anim.loop ? anim.frames[Math.floor(k * L * cycles / n) % L] : anim.frames[Math.min(L - 1, Math.floor(k * L / n))];
+  const frameAt = k => {
+    if (anim.loop) return anim.frames[Math.floor(k * L * cycles / n) % L];
+    // optimization steps, blended linearly from one to the next
+    const t = n > 1 ? k * (L - 1) / (n - 1) : 0, a = Math.min(L - 1, Math.floor(t)), b = Math.min(L - 1, a + 1), f = t - a;
+    return anim.frames[a].map((p, i) => { const q = anim.frames[b][i]; return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f]; });
+  };
   const pivot = molCentre();
-  // the frame: tight around the structure; its longer side is the chosen size (inches at 600 dpi)
+  // the frame: tight around the structure; its longer side is the chosen size (inches at 1200 dpi)
   const [x0, x1, y0, y1] = gifBounds(anim ? anim.frames : [mol.atoms.map(a => a.pos)], doSpin, pivot);
-  const long = parseInt($('dv-gif-width').value, 10) || 1200;
+  const long = parseInt($('dv-gif-width').value, 10) || 2400;
   const bw = x1 - x0, bh = y1 - y0;
   const w = Math.max(2, Math.round(bw >= bh ? long : long * bw / bh)), h = Math.max(2, Math.round(bw >= bh ? long * bh / bw : long));
-  const ss = Math.min(2, 4096 / Math.max(w, h));          // supersampling, within what WebGL draws comfortably
+  const gl = renderer.getContext(), vp = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+  const maxDraw = Math.min(8192, vp[0], vp[1], gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
+  const ss = Math.min(2, maxDraw / Math.max(w, h));       // supersampling, within what this graphics card draws
   const ratio = renderer.getPixelRatio();
   const saved = { left: camera.left, right: camera.right, top: camera.top, bottom: camera.bottom, zoom: camera.zoom };
   const out = document.createElement('canvas');
@@ -1428,14 +1440,14 @@ $('dv-save-gif').addEventListener('click', async () => {
       const palette = medianCutPalette(px);
       const last = anim && !anim.loop && !doSpin && k === n - 1;
       gif.writeFrame(indexFrame(px, palette, cache), w, h, k === 0 ? { palette, delay, repeat: 0 } : { palette, delay: last ? 1500 : delay });
-      if (k % 2 === 0) { say(`Making the GIF: frame ${k + 1} of ${n}…`); await new Promise(r => setTimeout(r)); }
+      if (k % 2 === 0) { say(`Making the GIF: frame ${k + 1} of ${n}…`); await yieldNow(); }
     }
     if (doSpin) rotateView(SPIN_AXIS, 2 * Math.PI / n, pivot); // a full turn: back where it started
     gif.finish();
     const name = baseName() + (anim ? '_' + anim.label : '') + (doSpin ? '_turn' : '') + '.gif';
     const bytes = gif.bytes();
     download(new Blob([bytes], { type: 'image/gif' }), name);
-    say(`Saved ${[anim ? anim.what : '', doSpin ? 'a turn of the molecule' : ''].filter(Boolean).join(' with ')} as a GIF (${n} frames, ${w} × ${h} pixels, ${(w / 600).toFixed(1)} × ${(h / 600).toFixed(1)} in at 600 dpi, ${(bytes.length / 1048576).toFixed(1)} MB).`);
+    say(`Saved ${[anim ? anim.what : '', doSpin ? 'a turn of the molecule' : ''].filter(Boolean).join(' with ')} as a GIF (${n} frames, ${w} × ${h} pixels, ${(w / 1200).toFixed(1)} × ${(h / 1200).toFixed(1)} in at 1200 dpi, ${Math.round(n / seconds)} frames a second, ${(bytes.length / 1048576).toFixed(1)} MB).`);
   } catch (err) {
     say('Could not make the GIF: ' + err.message);
   } finally {

@@ -58,7 +58,7 @@
      <button type="button" id="dv-save-gif" title="The playing vibration (e.g. the imaginary mode of a transition state), the optimization or trajectory on the Optimization tab, or else a turn of the molecule">Save animation (GIF)</button>
      <label title="Turn the molecule about the vertical axis of the view, here and in saved GLB and GIF animations"><input type="checkbox" id="dv-anim-spin"> spin</label>
      <label title="Degrees per second; a full turn takes 360 ÷ this">speed <input type="range" id="dv-spin-speed" min="5" max="180" step="5" value="45" style="width:7rem"></label> <span id="dv-spin-label">8 s per turn</span>
-     <label title="Longer side of the saved GIF at 600 dpi; the structure is framed tightly, drawn at up to twice this and scaled down, and each frame gets its own 256 colors">GIF <select id="dv-gif-width"><option value="600">1 in (600 px)</option><option value="1200" selected>2 in (1200 px)</option><option value="1800">3 in (1800 px)</option><option value="2400">4 in (2400 px)</option></select> at 600 dpi</label></p>
+     <label title="Longer side of the saved GIF at 1200 dpi; the structure is framed tightly, drawn at up to twice this and scaled down, each frame gets its own 256 colors, and it plays at 50 frames a second. Big sizes and long turns make big files and take a while.">GIF <select id="dv-gif-width"><option value="1200">1 in (1200 px)</option><option value="2400" selected>2 in (2400 px)</option><option value="3600">3 in (3600 px)</option><option value="4800">4 in (4800 px)</option></select> at 1200 dpi</label></p>
 
   <div class="dv-tabs" role="tablist" aria-label="Results">
     <button type="button" role="tab" data-tab="summary" aria-selected="true">Summary</button>
