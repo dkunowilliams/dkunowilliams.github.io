@@ -34,6 +34,11 @@ description: Tools of Derek Kuno-Williams.
   {% include mossfit.html %}
 </details>
 
+<details class="disclosure tool" id="tool-epr">
+  <summary><span class="role">CW EPR simulation and fitting</span><span class="org">Simulate and fit continuous-wave EPR spectra of frozen solutions and powders with EasySpyn, the Python port of EasySpin: Bruker or text files, polynomial baseline correction, several components with g, line widths, g and H strain, zero-field splitting and hyperfine couplings, an automatic fit that also picks the g symmetry, nuclei predicted from a formula or crystal structure, and EasySpin scripts to take away.</span></summary>
+  {% include eprfit.html %}
+</details>
+
 <details class="disclosure tool" id="tool-structure">
   <summary><span class="role">Crystal structure and orbital viewer</span><span class="org">View .cif and .xyz structures in 3D as ball-and-stick, space-filling or ORTEP thermal ellipsoids, measure bond lengths, angles and torsions, add orbitals and densities from ORCA cube files, and save PNG, TIFF, SVG or GLB.</span></summary>
   {% include molview.html %}

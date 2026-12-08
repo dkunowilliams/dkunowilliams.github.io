@@ -1,0 +1,167 @@
+<div id="ep" data-worker="{{ '/public/js/eprfit-worker.js' | relative_url }}?v={{ site.time | date: '%s' }}" data-v="{{ site.time | date: '%s' }}" data-py="{{ '/public/py/' | relative_url }}" data-pyodide="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/" data-easyspyn="0.9.0">
+  <p>Simulate and fit continuous-wave EPR spectra of frozen solutions and powders with <a href="https://pypi.org/project/easyspyn/">EasySpyn</a>, the Python port of <a href="https://easyspin.org/">EasySpin</a>: spectra are calculated by <code>pepper</code> and fitted by <code>esfit</code>, as in MATLAB, but in your browser. Files stay on your computer. The first run downloads Python, numpy, scipy and EasySpyn, which takes a little while.</p>
+  <p class="note">Files: Bruker <code>.DSC</code> + <code>.DTA</code> (choose or drop both), Bruker ESP <code>.par</code> + <code>.spc</code>, or text with columns of field and intensity (a first column counting 1, 2, 3, … is skipped, as in Xenon's exports). The microwave frequency, modulation amplitude and harmonic are read from Bruker files; for text files, type them below.</p>
+  <p><input type="file" id="ep-file" data-drop multiple aria-label="EPR spectrum files">
+     <button type="button" class="tool-reset" data-reset-tool="ep" data-tool-name="CW EPR">Reset tool</button></p>
+  <p class="sample-row">No data at hand? <button type="button" class="sample-btn" data-sample-input="ep-file" data-sample-files="{{ '/public/samples/example-epr.DSC' | relative_url }},{{ '/public/samples/example-epr.DTA' | relative_url }}" data-sample-names="Example EPR.DSC,Example EPR.DTA">Try example data</button>
+     <span class="sample-note">(X-band spectrum of a frozen solution at 77 K, Bruker <a class="sample-link" href="{{ '/public/samples/example-epr.DSC' | relative_url }}" download>.DSC</a> and <a class="sample-link" href="{{ '/public/samples/example-epr.DTA' | relative_url }}" download>.DTA</a>)</span></p>
+  <p id="ep-status" class="note" role="status">Ready. Choose a spectrum, or set up a model and press Simulate.</p>
+
+  <fieldset class="ep-box">
+    <legend>Experiment</legend>
+    <p><label>Microwave frequency (GHz) <input type="number" id="ep-freq" step="any" min="0.1" value="9.4" style="width:7rem"></label>
+       <label>Modulation amplitude (mT, peak to peak) <input type="number" id="ep-mod" step="any" min="0" placeholder="none" style="width:5rem"></label>
+       <label>Detection
+         <select id="ep-harmonic">
+           <option value="1" selected>first derivative</option>
+           <option value="0">absorption</option>
+           <option value="2">second derivative</option>
+         </select></label>
+       <label>Temperature (K) <input type="number" id="ep-temp" step="any" min="0" placeholder="not used" style="width:6rem"></label></p>
+    <p class="note">The temperature sets the populations of the spin levels (it matters for S &gt; 1/2 with zero-field splitting); leave it empty for equal populations.</p>
+    <p><label>Field range used (mT) <input type="number" id="ep-lo" step="any" placeholder="start" style="width:6rem"></label>
+       to <input type="number" id="ep-hi" step="any" placeholder="end" style="width:6rem" aria-label="Field range end">
+       <label>Field unit of text files
+         <select id="ep-unit">
+           <option value="auto" selected>automatic</option>
+           <option value="g">G</option>
+           <option value="mt">mT</option>
+           <option value="t">T</option>
+         </select></label>
+       <label>Points (no spectrum) <input type="number" id="ep-npts" min="64" max="20000" step="1" value="2048" style="width:6rem"></label></p>
+    <p id="ep-data-info" class="note" role="status"></p>
+  </fieldset>
+
+  <fieldset class="ep-box">
+    <legend>Baseline</legend>
+    <p><label>Correction
+         <select id="ep-bl-mode">
+           <option value="poly" selected>polynomial</option>
+           <option value="offset">constant offset</option>
+           <option value="none">none</option>
+         </select></label>
+       <label>Order <input type="number" id="ep-bl-order" min="0" max="6" step="1" value="4" style="width:4rem"></label>
+       <label>Signal between (mT) <input type="text" id="ep-bl-signal" placeholder="e.g. 250-380" style="width:12rem"></label>
+       <button type="button" id="ep-bl-auto" disabled>Find the signal</button></p>
+    <p class="note">The polynomial is fitted to the spectrum outside the signal, as EasySpin's <code>basecorr</code> does with a region; give one or more ranges such as <code>250-380</code> or <code>250-300, 320-380</code>. “Find the signal” makes a first guess.</p>
+    <p><label><input type="radio" name="ep-view" value="fit" checked> Show the corrected spectrum and the simulation</label>
+       <label><input type="radio" name="ep-view" value="raw"> Show the spectrum as measured, with the baseline</label></p>
+  </fieldset>
+
+  <fieldset class="ep-box">
+    <legend>Spin system</legend>
+    <p><label>Components <input type="number" id="ep-ncomp" min="1" max="4" step="1" value="1" style="width:4rem"></label>
+       <button type="button" id="ep-guess" disabled>Estimate g values from the spectrum</button>
+       <span class="note">(for component 1, S = 1/2: a rough start for the fit)</span></p>
+    <div id="ep-comps"></div>
+    <p><strong>Which nuclei?</strong>
+       <label>Formula <input type="text" id="ep-formula" placeholder="e.g. C38H45FeN2P3Si" style="width:14rem" spellcheck="false"></label>
+       <button type="button" id="ep-nuc-formula">Predict from the formula</button>
+       <button type="button" id="ep-nuc-structure">Predict from the structure viewer</button>
+       <label>for <select id="ep-nuc-comp" aria-label="Component that gets the nuclei"><option value="0">component 1</option></select></label></p>
+    <p id="ep-nuc-note" class="note"></p>
+    <p class="note">The prediction takes isotopes with a nuclear spin and at least 5 % abundance. From a structure (open a CIF or XYZ file in the <a href="#tool-structure">crystal structure viewer</a>), the nuclei are the metal and the atoms bonded to it, grouped by element and bond length into equivalent sets; from a formula, every such element is listed and you remove those not bonded to the spin center. A nucleus without a mass number (<code>Cu</code>) is the natural isotope mixture: its A is that of the most abundant magnetic isotope, scaled for the others.</p>
+    <p class="note">Units as in EasySpin: line widths in mT, peak-to-peak (<code>lwpp</code>) or full width at half maximum (<code>lw</code>), as chosen per component; hyperfine couplings A, H strain (<code>HStrain</code>, FWHM) and A strain (<code>AStrain</code>, FWHM) in MHz; g strain (<code>gStrain</code>, FWHM) unitless; D and E in cm<sup>−1</sup>. Axial g is [g<sub>⊥</sub>, g<sub>∥</sub>]. With g symmetry <em>detect</em>, the automatic fit decides between isotropic, axial and rhombic (esfit fits it as rhombic). The weights of components 2, 3, … are relative to component 1. Equivalent nuclei share one coupling. The three strains are separate: g strain and H strain broaden by orientation, A strain (a spread of one nucleus' coupling) broadens each hyperfine line by its nuclear spin state m<sub>I</sub>, as in many Co(II) and Cu(II) spectra; with g strain too, choose whether the two are correlated or anticorrelated (EasySpin's <code>gAStrainCorr</code>). A strain applies to one nucleus, and to one of a set of equivalent nuclei. The <em>Fit</em> switches above the table tick or untick a whole kind of parameter at once: for example, fit only the line widths and strains with g and the couplings held, or hold the widths and fit the rest.</p>
+    <h4>Parameters</h4>
+    <p class="note">Type a value to change the simulation (S = 1/2 spin systems are simulated by second-order perturbation theory here, exact without nuclei and within about 0.2 % with them; the fits end with exact simulations). Tick <em>fit</em> to let the fit vary a parameter within ± the range.</p>
+    <div id="ep-params" style="overflow-x:auto"></div>
+  </fieldset>
+
+  <fieldset class="ep-box">
+    <legend>Fit</legend>
+    <p><label>Method
+         <select id="ep-alg">
+           <option value="auto" selected>Automatic: global search, then least squares (fastest)</option>
+           <option value="adam">Automatic, with gradient descent (Adam, as in torchspin)</option>
+           <optgroup label="EasySpin's esfit">
+             <option value="levmar">Levenberg–Marquardt (levmar)</option>
+             <option value="simplex">Nelder–Mead simplex (simplex)</option>
+             <option value="lsqnonlin">trust region (lsqnonlin)</option>
+             <option value="swarm">particle swarm (swarm), global</option>
+             <option value="genetic">genetic algorithm (genetic), global</option>
+             <option value="montecarlo">Monte Carlo (montecarlo), global</option>
+             <option value="grid">grid search (grid), global</option>
+           </optgroup>
+         </select></label>
+       <label>Residuals of (esfit)
+         <select id="ep-target">
+           <option value="fcn" selected>the spectrum</option>
+           <option value="int">its integral</option>
+           <option value="dint">its double integral</option>
+           <option value="diff">its derivative</option>
+           <option value="fft">its Fourier transform</option>
+         </select></label>
+       <label>Also fit a baseline
+         <select id="ep-fitbase">
+           <option value="none" selected>no</option>
+           <option value="0">offset</option>
+           <option value="1">line</option>
+           <option value="2">parabola</option>
+         </select></label></p>
+    <p id="ep-auto-row"><label><input type="checkbox" id="ep-global" checked> Global search first</label>
+       <label><input type="checkbox" id="ep-widen" checked> Widen a range when a parameter ends at its edge</label>
+       <label>Resolved hyperfine lines <select id="ep-structure">
+           <option value="search" selected>weigh them in the search</option>
+           <option value="fit">weigh them in the whole fit</option>
+           <option value="off">ignore (fit the plain spectrum)</option>
+         </select></label></p>
+    <p class="note">The automatic method simulates every spectrum with EasySpyn's <code>pepper</code>, like esfit, but gets there with far fewer simulations: component weights, the overall scale and a fitted baseline are solved exactly at every step; changing only a line width reuses the last powder pattern; S = 1/2 components are first simulated by perturbation theory, then exactly; and it starts from the best of many quasi-random points within the ± ranges (a coarse search), takes a few least-squares steps from the best six and refines the best two, and then refines on all the data. Line widths and strains are searched from zero to at least three times their start value, whatever their ± range, and a parameter that ends at the edge of its range gets a wider range and a new search. So give generous ranges for parameters you do not know well, such as hyperfine couplings. Where the spectrum shows resolved hyperfine lines (a regular spacing, found automatically), the search also starts couplings at that spacing with narrow lines, and weighs the fine structure as much as the overall shape, so it does not settle for one broad line through the middle. The last refining fits the plain spectrum; if it still drifts to broad lines (the model then describes the overall shape better than the lines), choose <em>weigh them in the whole fit</em>, and consider what the model lacks: an anisotropic coupling, A strain, or a second species. With g symmetry <em>detect</em>, a quick fit without the nuclei first decides whether g is isotropic, axial or rhombic.</p>
+    <p class="note">The gradient-descent variant replaces the least-squares steps by Adam, the optimizer used with <a href="https://github.com/follmerlab/torchspin">torchspin</a>, the differentiable PyTorch port of EasySpin. PyTorch cannot run in a web page, so the gradients here come from finite differences; it is slower than least squares and mainly for comparison. <em>Save torchspin script</em> writes a Python script that runs the same gradient-descent fit on your computer with torchspin's exact (autograd) gradients, on a GPU if you have one. Gradient descent only goes downhill from where it starts, so run an automatic fit first and save the script from its result.</p>
+    <p><label>Leave out of the fit (mT) <input type="text" id="ep-exclude" placeholder="e.g. 335-338" style="width:12rem"></label>
+       <label>Time limit (s) <input type="number" id="ep-maxtime" min="1" step="1" placeholder="none" style="width:5rem"></label>
+       <label>Random seed <input type="number" id="ep-seed" step="1" placeholder="random" style="width:6rem"></label>
+       <label>Orientation grid <input type="number" id="ep-grid" min="5" max="200" step="1" placeholder="auto" style="width:5rem"></label></p>
+    <p class="note">The simulation is scaled to the data by least squares, as esfit's <code>AutoScale</code> does. Global algorithms search the whole ± range and take longer. The time limit stops the search (not lsqnonlin); the uncertainties are then estimated from a few more simulations. The orientation grid (EasySpin's <code>GridSize</code>) can be raised when a powder pattern looks ragged.</p>
+  </fieldset>
+
+  <p>
+    <button type="button" id="ep-sim">Simulate</button>
+    <button type="button" id="ep-fit" disabled>▶ Fit</button>
+    <button type="button" id="ep-stop" disabled>■ Stop</button>
+    <button type="button" id="ep-revert" disabled>Back to the starting values</button>
+  </p>
+  <p id="ep-fit-status" class="note" role="status"></p>
+
+  <p><label><input type="checkbox" id="ep-show-comps" checked> Show each component</label>
+     <label><input type="checkbox" id="ep-show-res" checked> Show the residuals</label>
+     <label>Simulation
+       <select id="ep-layout">
+         <option value="overlay" selected>over the spectrum</option>
+         <option value="stack">below the spectrum</option>
+       </select></label>
+     <label>x axis
+       <select id="ep-xaxis">
+         <option value="mt" selected>field (mT)</option>
+         <option value="g">field (G)</option>
+         <option value="gval">g value</option>
+       </select></label></p>
+  <div id="ep-plot"></div>
+  <p>
+    <button type="button" id="ep-png">Save PNG</button>
+    <button type="button" id="ep-svg">Save SVG</button>
+    <button type="button" id="ep-csv" disabled>Save curves (CSV)</button>
+    <button type="button" id="ep-report-save" disabled>Save report</button>
+    <button type="button" id="ep-matlab" disabled>Save EasySpin script (.m)</button>
+    <button type="button" id="ep-python" disabled>Save EasySpyn script (.py)</button>
+    <button type="button" id="ep-torch" disabled>Save torchspin script (.py)</button>
+  </p>
+  <p>
+    <button type="button" id="ep-save-params">Save parameters (JSON)</button>
+    <label>Load parameters <input type="file" id="ep-load-params" accept=".json" aria-label="Parameter file"></label>
+  </p>
+
+  <h4>Names and colors</h4>
+  <p><label class="trace-color" style="margin-left:0">Data <input type="color" id="ep-color-data" value="#1a1a1a"></label>
+     <label class="trace-size">width <input type="number" id="ep-width-data" min="0.25" max="20" step="0.25" value="1.5"></label>
+     <label class="trace-color">Simulation <input type="color" id="ep-color-sim" value="#d62728"></label>
+     <label class="trace-size">width <input type="number" id="ep-width-sim" min="0.25" max="20" step="0.25" value="2"></label>
+     <label class="trace-color">Residuals <input type="color" id="ep-color-res" value="#7f7f7f"></label>
+     <label class="trace-size">width <input type="number" id="ep-width-res" min="0.25" max="20" step="0.25" value="1"></label></p>
+  <p class="note">Component names are shown in the legend (LaTeX-style text works: <code>^{2+}</code>, <code>_{2}</code>). The swatch and box beside each name set its color and line width.</p>
+  <div id="ep-names"></div>
+
+  <pre id="ep-report" style="display:none; overflow-x:auto; font-size:.8rem"></pre>
+</div>
+<!-- loaded when the section is opened (public/js/toolloader.js) -->
+<script type="text/x-lazy" data-proofer-ignore data-src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script type="text/x-lazy" data-proofer-ignore data-src="{{ '/public/js/eprfit.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
