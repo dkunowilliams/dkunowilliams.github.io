@@ -1,9 +1,11 @@
 /*
- * eprfit-worker.js - runs EasySpyn (easyspyn, EasySpin's EPR simulators in Python, from PyPI) and the page's bridge
- * module eprweb.py through Pyodide in a web worker, so the page stays responsive while a fit runs and the fit can be stopped.
+ * eprfit-worker.js - runs torchspin (the PyTorch port of EasySpin, https://github.com/follmerlab/torchspin) and the page's
+ * bridge module eprts.py through Pyodide in a web worker, so the page stays responsive while a fit runs and the fit can
+ * be stopped. PyTorch does not exist for the browser: torchnp.py provides the part of its API torchspin uses, on NumPy,
+ * and torchspin itself is installed unchanged from PyPI (without its torch dependency).
  *
- * Page -> worker:  { type: "init", pyodideUrl, base, version, easyspyn }   load Python, numpy, scipy, easyspyn and eprweb.py
- *                  { type: "call", id, cmd, payload, files }              run one eprweb command (payload: JSON string);
+ * Page -> worker:  { type: "init", pyodideUrl, base, version, torchspin }  load Python, numpy, scipy, torchspin, eprts.py
+ *                  { type: "call", id, cmd, payload, files }              run one eprts command (payload: JSON string);
  *                                                                         files: [{ name, buffer }] are written first
  * Worker -> page:  { type: "status", text } | { type: "ready" } | { type: "error", text }
  *                  { type: "done", id, json }                             the command's JSON reply
@@ -12,43 +14,46 @@
 "use strict";
 
 let pyodide = null;
-let eprweb = null;
+let eprts = null;
 let currentId = null;
 let ready = null;
 const DATA_DIR = "/home/pyodide/eprdata";
 
 function send(message) { self.postMessage(message); }
 
+async function fetchText(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("Could not load " + url.replace(/\?.*$/, "") + " (" + response.status + ")");
+  return response.text();
+}
+
 async function init(config) {
-  send({ type: "status", text: "Loading Python..." });
+  send({ type: "status", text: "Loading Python…" });
   importScripts(config.pyodideUrl + "pyodide.js");
   pyodide = await loadPyodide({ indexURL: config.pyodideUrl });
-  send({ type: "status", text: "Loading numpy and scipy (slow the first time only)..." });
+  send({ type: "status", text: "Loading numpy and scipy (slow the first time only)…" });
   await pyodide.loadPackage(["numpy", "scipy", "micropip"]);
-  send({ type: "status", text: "Installing EasySpyn " + config.easyspyn + " from PyPI..." });
-  // numba is optional for easyspyn and does not exist for Pyodide: install without dependencies (numpy and scipy are loaded)
-  await pyodide.runPythonAsync([
-    "import os, micropip",
-    "os.environ['EASYSPYN_NUMBA'] = '0'",
-    "await micropip.install('easyspyn==" + config.easyspyn + "', deps=False)"
-  ].join("\n"));
-  send({ type: "status", text: "Loading the fitting code..." });
-  const root = "/home/pyodide/eprweb";
+  send({ type: "status", text: "Installing torchspin " + config.torchspin + " from PyPI…" });
+  // torchspin's own dependencies are numpy, scipy (loaded above), threadpoolctl (optional) and torch (replaced by torchnp)
+  await pyodide.runPythonAsync("import micropip\nawait micropip.install('torchspin==" + config.torchspin + "', deps=False)");
+  send({ type: "status", text: "Loading the fitting code…" });
+  const root = "/home/pyodide/eprts";
   pyodide.FS.mkdirTree(root);
   pyodide.FS.mkdirTree(DATA_DIR);
-  const response = await fetch(config.base + "eprweb.py" + (config.version ? "?v=" + config.version : "")); // the version keeps browsers from using old copies
-  if (!response.ok) throw new Error("Could not load eprweb.py (" + response.status + ")");
-  pyodide.FS.writeFile(root + "/eprweb.py", await response.text());
+  const v = config.version ? "?v=" + config.version : ""; // the version keeps browsers from using old copies
+  const [shim, bridge] = await Promise.all([fetchText(config.base + "torchnp.py" + v), fetchText(config.base + "eprts.py" + v)]);
+  pyodide.FS.writeFile(root + "/torchnp.py", shim);
+  pyodide.FS.writeFile(root + "/eprts.py", bridge);
   self.__eprPost = obj => send(Object.assign({ id: currentId }, obj));
   pyodide.runPython([
     "import sys, js",
     "sys.path.insert(0, '" + root + "')",
     "from pyodide.ffi import to_js",
-    "import eprweb",
-    "eprweb.DATA_DIR = '" + DATA_DIR + "'",
-    "eprweb.POST = lambda d: js.__eprPost(to_js(eprweb._jsonable(d), dict_converter=js.Object.fromEntries))"
+    "import eprts",
+    "eprts.DATA_DIR = '" + DATA_DIR + "'",
+    "eprts.POST = lambda d: js.__eprPost(to_js(eprts._jsonable(d), dict_converter=js.Object.fromEntries))"
   ].join("\n"));
-  eprweb = pyodide.pyimport("eprweb");
+  eprts = pyodide.pyimport("eprts");
   send({ type: "ready" });
 }
 
@@ -80,7 +85,7 @@ self.onmessage = async event => {
     let json;
     try {
       if (message.files && message.files.length) writeFiles(message.files);
-      json = eprweb.handle(message.cmd, message.payload);
+      json = eprts.handle(message.cmd, message.payload);
     } catch (error) {
       json = JSON.stringify({ ok: false, error: String(error && error.message || error) });
     }

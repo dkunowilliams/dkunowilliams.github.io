@@ -580,6 +580,7 @@ figcaption {
   height: clamp(420px, 36vw, 680px);
 }
 #mf-plot { height: clamp(520px, 46vw, 820px); }
+#ep-plot.ep-with-trace { height: clamp(560px, 48vw, 860px); }
 
 #cv-sr-plot { position: relative; overflow: hidden; height: 440px; }
 #cv-sd-plots > div, #uv-kin-plot { position: relative; overflow: hidden; }
@@ -710,6 +711,8 @@ figcaption {
 .ep-table tr.ep-first td { border-top: 1px solid #bbb; }
 .ep-table input[type=number] { font-variant-numeric: tabular-nums; }
 #ep-fit-status { min-height: 2.8em; }
+.ep-table input.ep-slider { width: 11rem; vertical-align: middle; }
+.ep-table tr.ep-fixed td:nth-child(n+2):nth-child(-n+4) { opacity: .55; }
 #ep-nuc-note:empty { display: none; }
 .ep-fitgroups label { margin-right: 0.9em; white-space: nowrap; }
 #ep.ep-fitting #ep-params input, #ep.ep-fitting .ep-comp select, #ep.ep-fitting .ep-comp input, #ep.ep-fitting .ep-comp button { pointer-events: none; opacity: .6; }

@@ -35,7 +35,7 @@ description: Tools of Derek Kuno-Williams.
 </details>
 
 <details class="disclosure tool" id="tool-epr">
-  <summary><span class="role">CW EPR simulation and fitting</span><span class="org">Simulate and fit continuous-wave EPR spectra of frozen solutions and powders with EasySpyn, the Python port of EasySpin: Bruker or text files, polynomial baseline correction, several components with g, line widths, g and H strain, zero-field splitting and hyperfine couplings, an automatic fit that also picks the g symmetry, nuclei predicted from a formula or crystal structure, and EasySpin scripts to take away.</span></summary>
+  <summary><span class="role">CW EPR simulation and fitting</span><span class="org">Simulate and fit continuous-wave EPR spectra with TorchSpin, the PyTorch port of EasySpin, run in the browser: Bruker or text files, polynomial baseline correction, several components with g, line widths, g, H and A strain, zero-field splitting, hyperfine couplings and motion in solution, an automatic fit that searches for the spin system (radicals, nitroxides, metal centres, high-spin iron, two components), TorchSpin's interactive fitting panel with sliders, nuclei predicted from a formula or crystal structure, and TorchSpin and EasySpin scripts to take away.</span></summary>
   {% include eprfit.html %}
 </details>
 

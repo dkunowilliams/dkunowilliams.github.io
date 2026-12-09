@@ -1,0 +1,19 @@
+/* CW EPR fitting (public/js/eprfit.js) */
+#ep fieldset.ep-box { margin: .6rem 0; padding: .4rem .8rem .6rem; border: 1px solid #ddd; border-radius: 4px; }
+#ep legend { padding: 0 .3rem; font-weight: bold; }
+#ep fieldset p, #ep .ep-comp p, #ep > p { text-align: left; hyphens: none; -webkit-hyphens: none; }
+#ep fieldset p { margin: .3rem 0; }
+#ep label { margin-right: .8rem; white-space: nowrap; }
+#ep label.trace-color, #ep label.trace-size { margin-right: 0; }
+.ep-comp { margin: .4rem 0; padding: .2rem .7rem; background: #fafafa; }
+.ep-comp p { margin: .25rem 0; }
+#ep button.ep-small { font-size: .8rem; padding: .05rem .45rem; }
+.ep-table { border-collapse: collapse; margin: .4rem 0; font-size: .9rem; }
+.ep-table th, .ep-table td { padding: .12rem .5rem; border-bottom: 1px solid #e3e3e3; text-align: left; white-space: nowrap; }
+.ep-table tr.ep-first td { border-top: 1px solid #bbb; }
+.ep-table input[type=number] { font-variant-numeric: tabular-nums; }
+#ep-fit-status { min-height: 2.8em; }
+#ep-nuc-note:empty { display: none; }
+.ep-fitgroups label { margin-right: 0.9em; white-space: nowrap; }
+#ep.ep-fitting #ep-params input, #ep.ep-fitting .ep-comp select, #ep.ep-fitting .ep-comp input, #ep.ep-fitting .ep-comp button { pointer-events: none; opacity: .6; }
+

@@ -1,5 +1,6 @@
-<div id="ep" data-worker="{{ '/public/js/eprfit-worker.js' | relative_url }}?v={{ site.time | date: '%s' }}" data-v="{{ site.time | date: '%s' }}" data-py="{{ '/public/py/' | relative_url }}" data-pyodide="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/" data-easyspyn="0.9.0">
-  <p>Simulate and fit continuous-wave EPR spectra of frozen solutions and powders with <a href="https://pypi.org/project/easyspyn/">EasySpyn</a>, the Python port of <a href="https://easyspin.org/">EasySpin</a>: spectra are calculated by <code>pepper</code> and fitted by <code>esfit</code>, as in MATLAB, but in your browser. Files stay on your computer. The first run downloads Python, numpy, scipy and EasySpyn, which takes a little while.</p>
+<div id="ep" data-worker="{{ '/public/js/eprfit-worker.js' | relative_url }}?v={{ site.time | date: '%s' }}" data-v="{{ site.time | date: '%s' }}" data-py="{{ '/public/py/' | relative_url }}" data-pyodide="https://cdn.jsdelivr.net/pyodide/v0.29.3/full/" data-torchspin="1.0.0">
+  <p>Simulate and fit continuous-wave EPR spectra of powders, frozen solutions and radicals with <a href="https://github.com/follmerlab/torchspin">TorchSpin</a>, the differentiable PyTorch port of <a href="https://easyspin.org/">EasySpin</a>: spectra are calculated by TorchSpin's <code>pepper</code> (solids and frozen solutions), <code>garlic</code> (radicals in solution) and <code>chili</code> (slow motion) and fitted by its <code>esfit</code>, run unchanged in your browser, with an automatic fit for complex spectra and TorchSpin's interactive fitting panel (<code>fitgui</code>). Files stay on your computer. The first run downloads Python, numpy, scipy and TorchSpin, which takes a little while.</p>
+  <p class="note">Please cite: TorchSpin — Follmer, A.H. arXiv:2610.18924 (2026) <a href="https://arxiv.org/abs/2610.18924">https://arxiv.org/abs/2610.18924</a>. EasySpin, the MATLAB toolbox this port is based on — Stoll, S. &amp; Schweiger, A. J. Magn. Reson. 178 (2006) 42–55.</p>
   <p class="note">Files: Bruker <code>.DSC</code> + <code>.DTA</code> (choose or drop both), Bruker ESP <code>.par</code> + <code>.spc</code>, or text with columns of field and intensity (a first column counting 1, 2, 3, … is skipped, as in Xenon's exports). The microwave frequency, modulation amplitude and harmonic are read from Bruker files; for text files, type them below.</p>
   <p><input type="file" id="ep-file" data-drop multiple aria-label="EPR spectrum files">
      <button type="button" class="tool-reset" data-reset-tool="ep" data-tool-name="CW EPR">Reset tool</button></p>
@@ -18,7 +19,7 @@
            <option value="2">second derivative</option>
          </select></label>
        <label>Temperature (K) <input type="number" id="ep-temp" step="any" min="0" placeholder="not used" style="width:6rem"></label></p>
-    <p class="note">The temperature sets the populations of the spin levels (it matters for S &gt; 1/2 with zero-field splitting); leave it empty for equal populations.</p>
+    <p class="note">The temperature sets the populations of the spin levels (it matters for S &gt; 1/2 with zero-field splitting); leave it empty for equal populations. TorchSpin does not apply field modulation to absorption spectra.</p>
     <p><label>Field range used (mT) <input type="number" id="ep-lo" step="any" placeholder="start" style="width:6rem"></label>
        to <input type="number" id="ep-hi" step="any" placeholder="end" style="width:6rem" aria-label="Field range end">
        <label>Field unit of text files
@@ -29,6 +30,15 @@
            <option value="t">T</option>
          </select></label>
        <label>Points (no spectrum) <input type="number" id="ep-npts" min="64" max="20000" step="1" value="2048" style="width:6rem"></label></p>
+    <p><label>Resonance solver (pepper's <code>Method</code>)
+         <select id="ep-method">
+           <option value="auto" selected>automatic</option>
+           <option value="matrix">matrix (exact diagonalization)</option>
+           <option value="hybrid">hybrid (one nucleus exact, the others by perturbation theory)</option>
+           <option value="perturb">perturb (second-order perturbation theory)</option>
+         </select></label>
+       <label>Orientation grid (<code>GridSize</code>) <input type="number" id="ep-grid" min="5" max="200" step="1" placeholder="auto" style="width:5rem"></label></p>
+    <p class="note">Automatic: exact diagonalization without nuclei and for S &gt; 1/2; for S = 1/2 with nuclei, perturbation theory while a fit searches and the exact solver (hybrid for large spin systems) for the final spectra, as TorchSpin's notes on choosing a method advise. The grid is TorchSpin's default [19, 4], or [31, 4] for final spectra with nuclei or S &gt; 1/2.</p>
     <p id="ep-data-info" class="note" role="status"></p>
   </fieldset>
 
@@ -43,7 +53,7 @@
        <label>Order <input type="number" id="ep-bl-order" min="0" max="6" step="1" value="4" style="width:4rem"></label>
        <label>Signal between (mT) <input type="text" id="ep-bl-signal" placeholder="e.g. 250-380" style="width:12rem"></label>
        <button type="button" id="ep-bl-auto" disabled>Find the signal</button></p>
-    <p class="note">The polynomial is fitted to the spectrum outside the signal, as EasySpin's <code>basecorr</code> does with a region; give one or more ranges such as <code>250-380</code> or <code>250-300, 320-380</code>. “Find the signal” makes a first guess.</p>
+    <p class="note">The polynomial is fitted to the spectrum outside the signal, as EasySpin's <code>basecorr</code> (TorchSpin's port) does with a region; give one or more ranges such as <code>250-380</code> or <code>250-300, 320-380</code>. “Find the signal” makes a first guess.</p>
     <p><label><input type="radio" name="ep-view" value="fit" checked> Show the corrected spectrum and the simulation</label>
        <label><input type="radio" name="ep-view" value="raw"> Show the spectrum as measured, with the baseline</label></p>
   </fieldset>
@@ -51,8 +61,8 @@
   <fieldset class="ep-box">
     <legend>Spin system</legend>
     <p><label>Components <input type="number" id="ep-ncomp" min="1" max="4" step="1" value="1" style="width:4rem"></label>
-       <button type="button" id="ep-guess" disabled>Estimate g values from the spectrum</button>
-       <span class="note">(for component 1, S = 1/2: a rough start for the fit)</span></p>
+       <button type="button" id="ep-guess" disabled>Estimate from the spectrum</button>
+       <span class="note">(g values and line width by TorchSpin's <code>estimate_parameters</code>, and any resolved hyperfine spacing)</span></p>
     <div id="ep-comps"></div>
     <p><strong>Which nuclei?</strong>
        <label>Formula <input type="text" id="ep-formula" placeholder="e.g. C38H45FeN2P3Si" style="width:14rem" spellcheck="false"></label>
@@ -60,70 +70,69 @@
        <button type="button" id="ep-nuc-structure">Predict from the structure viewer</button>
        <label>for <select id="ep-nuc-comp" aria-label="Component that gets the nuclei"><option value="0">component 1</option></select></label></p>
     <p id="ep-nuc-note" class="note"></p>
-    <p class="note">The prediction takes isotopes with a nuclear spin and at least 5 % abundance. From a structure (open a CIF or XYZ file in the <a href="#tool-structure">crystal structure viewer</a>), the nuclei are the metal and the atoms bonded to it, grouped by element and bond length into equivalent sets; from a formula, every such element is listed and you remove those not bonded to the spin center. A nucleus without a mass number (<code>Cu</code>) is the natural isotope mixture: its A is that of the most abundant magnetic isotope, scaled for the others.</p>
-    <p class="note">Units as in EasySpin: line widths in mT, peak-to-peak (<code>lwpp</code>) or full width at half maximum (<code>lw</code>), as chosen per component; hyperfine couplings A, H strain (<code>HStrain</code>, FWHM) and A strain (<code>AStrain</code>, FWHM) in MHz; g strain (<code>gStrain</code>, FWHM) unitless; D and E in cm<sup>−1</sup>. Axial g is [g<sub>⊥</sub>, g<sub>∥</sub>]. With g symmetry <em>detect</em>, the automatic fit decides between isotropic, axial and rhombic (esfit fits it as rhombic). The weights of components 2, 3, … are relative to component 1. Equivalent nuclei share one coupling. The three strains are separate: g strain and H strain broaden by orientation, A strain (a spread of one nucleus' coupling) broadens each hyperfine line by its nuclear spin state m<sub>I</sub>, as in many Co(II) and Cu(II) spectra; with g strain too, choose whether the two are correlated or anticorrelated (EasySpin's <code>gAStrainCorr</code>). A strain applies to one nucleus, and to one of a set of equivalent nuclei. The <em>Fit</em> switches above the table tick or untick a whole kind of parameter at once: for example, fit only the line widths and strains with g and the couplings held, or hold the widths and fit the rest.</p>
-    <h4>Parameters</h4>
-    <p class="note">Type a value to change the simulation (S = 1/2 spin systems are simulated by second-order perturbation theory here, exact without nuclei and within about 0.2 % with them; the fits end with exact simulations). Tick <em>fit</em> to let the fit vary a parameter within ± the range.</p>
-    <div id="ep-params" style="overflow-x:auto"></div>
+    <p class="note">The prediction takes isotopes with a nuclear spin and at least 5 % abundance (TorchSpin's nuclear data). From a structure (open a CIF or XYZ file in the <a href="#tool-structure">crystal structure viewer</a>), the nuclei are the metal and the atoms bonded to it, grouped by element and bond length into equivalent sets; from a formula, every such element is listed and you remove those not bonded to the spin center. An element without a mass number (<code>Cu</code>) is its natural isotope mixture, which TorchSpin simulates as isotopologues.</p>
+    <p class="note">Units as in EasySpin and TorchSpin: line widths in mT, peak-to-peak (<code>lwpp</code>) or full width at half maximum (<code>lw</code>), as chosen per component; hyperfine couplings A, H strain (<code>HStrain</code>, FWHM) and A strain (<code>AStrain</code>, FWHM) in MHz; g strain (<code>gStrain</code>, FWHM) unitless; D and E in cm<sup>−1</sup>. Axial g is [g<sub>⊥</sub>, g<sub>∥</sub>]. With g symmetry <em>detect</em>, the automatic fit decides between isotropic, axial and rhombic. The weights of the components, their common scale and a fitted baseline are not parameters: they are solved by least squares (non-negative weights) for every simulation. Equivalent nuclei share one coupling.</p>
   </fieldset>
 
   <fieldset class="ep-box">
-    <legend>Fit</legend>
-    <p><label>Method
-         <select id="ep-alg">
-           <option value="auto" selected>Automatic: global search, then least squares (fastest)</option>
-           <option value="adam">Automatic, with gradient descent (Adam, as in torchspin)</option>
-           <optgroup label="EasySpin's esfit">
-             <option value="levmar">Levenberg–Marquardt (levmar)</option>
-             <option value="simplex">Nelder–Mead simplex (simplex)</option>
-             <option value="lsqnonlin">trust region (lsqnonlin)</option>
-             <option value="swarm">particle swarm (swarm), global</option>
-             <option value="genetic">genetic algorithm (genetic), global</option>
-             <option value="montecarlo">Monte Carlo (montecarlo), global</option>
-             <option value="grid">grid search (grid), global</option>
-           </optgroup>
+    <legend>Automatic fit</legend>
+    <p><button type="button" id="ep-auto" disabled>▶ Fit automatically</button>
+       <label>Search for the spin system <select id="ep-findnuc">
+           <option value="auto" selected>when the model is still the default</option>
+           <option value="on">always (replaces the model)</option>
+           <option value="off">never (fit the model as it is)</option>
          </select></label>
-       <label>Residuals of (esfit)
-         <select id="ep-target">
-           <option value="fcn" selected>the spectrum</option>
-           <option value="int">its integral</option>
-           <option value="dint">its double integral</option>
-           <option value="diff">its derivative</option>
-           <option value="fft">its Fourier transform</option>
+       <label>nuclei to try <input type="text" id="ep-search-nuclei" value="1H, 14N, Cu, 51V, 55Mn" size="22" aria-label="Nuclei the search tries" title="Nuclei the model search tries, separated by commas: light nuclei (1H, 2H, 13C, 14N, 15N, 19F, 31P …) for radicals, metal nuclei (Cu, 63Cu, 51V, 55Mn, 59Co …) for metal centres"></label>
+       <label><input type="checkbox" id="ep-two" checked> two components</label>
+       <label><input type="checkbox" id="ep-global" checked> Global search</label>
+       <label><input type="checkbox" id="ep-widen" checked> Widen ranges that are hit</label></p>
+    <p class="note">The automatic fit is built from TorchSpin's simulators and <code>esfit</code>. (1) <em>Search for the spin system</em>: families of models are each fitted briefly and ranked by the Bayesian information criterion (BIC), which weighs the fit against the number of parameters: one line with isotropic, axial or rhombic g (with and without g strain; <code>pepper</code>); a radical in solution (<code>garlic</code>), built up one set of equivalent nuclei at a time from the nuclei listed, each set's coupling scanned against the spectrum by cross-correlation (so the centre need not be known) and kept only if it lowers the BIC and the rmsd; a <sup>14</sup>N radical in slow or intermediate motion (<code>chili</code>, with the correlation time); metal centres with a resolved metal hyperfine coupling (Cu(II), vanadyl, Mn(II) and any other metal nucleus listed, axial g and A with g strain); high-spin Fe(III) (S = 5/2, rhombic g ≈ 4.3 or axial g ≈ 6); and, unless unticked, pairs of the best of these as two components. The report lists every model tried. (2) g symmetry <em>detect</em>: quick fits as isotropic, axial and rhombic, ranked the same way. (3) Without a search: a global search (<code>esfit</code> method <code>global</code>: particle swarm, then Nelder–Mead) within the ± ranges, on the integral of the residuals, which smooths the many narrow minima of derivative spectra, as TorchSpin advises; a parameter that ends at the edge of its range gets a range twice as wide and the search is repeated (up to twice). (4) Refinement on the spectrum itself by trust-region least squares (<code>trf</code>) with exact simulations, which also gives the uncertainties. The search is a starting point, not a proof: check that the model makes chemical sense, and set the spin system yourself (with <em>Search</em> set to <em>never</em>) when you know it.</p>
+  </fieldset>
+
+  <fieldset class="ep-box">
+    <legend>Interactive fitting (TorchSpin's fitgui)</legend>
+    <p class="note">As in TorchSpin's <code>FitPanel</code>: move a slider to see the starting simulation change (dashed), tick <em>fix</em> to hold a parameter, choose the method and budget, and press <em>Start</em>; the best fit, its residual and the best rmsd against the number of simulations are drawn while it runs, and <em>Stop</em> keeps the best fit so far. <em>Reset sliders</em> returns them to the starting values; <em>Sliders → start</em> makes the slider values the new starting point (and centres the slider ranges, ± range, on them).</p>
+    <div id="ep-params" style="overflow-x:auto"></div>
+    <p><label>method <select id="ep-alg">
+           <option value="global" selected>global (particle swarm, then Nelder–Mead)</option>
+           <option value="simplex">simplex (Nelder–Mead)</option>
+           <option value="trf">trf (trust-region least squares)</option>
+           <option value="levmar">levmar (Levenberg–Marquardt)</option>
+           <option value="lbfgsb">lbfgsb (L-BFGS-B)</option>
+           <option value="powell">powell</option>
+           <option value="swarm">swarm (particle swarm)</option>
+           <option value="genetic">genetic</option>
+           <option value="montecarlo">montecarlo (sampling, then annealing)</option>
+           <option value="grid">grid</option>
          </select></label>
-       <label>Also fit a baseline
+       <label>max_iter <input type="number" id="ep-maxiter" min="1" step="1" value="100" style="width:5rem"></label>
+       <label>max_time (s) <input type="number" id="ep-maxtime" min="0" step="1" placeholder="none" style="width:5rem"></label>
+       <label>target <select id="ep-target">
+           <option value="fcn" selected>fcn (the spectrum)</option>
+           <option value="int">int (its integral)</option>
+           <option value="diff">diff (its derivative)</option>
+         </select></label></p>
+    <p><button type="button" id="ep-fit" disabled>▶ Start</button>
+       <button type="button" id="ep-stop" disabled>■ Stop</button>
+       <button type="button" id="ep-reset-sliders">Reset sliders</button>
+       <button type="button" id="ep-adopt">Sliders → start</button>
+       <button type="button" id="ep-sim">Simulate</button></p>
+    <p><label>Also fit a baseline
          <select id="ep-fitbase">
-           <option value="none" selected>no</option>
+           <option value="-1" selected>no</option>
            <option value="0">offset</option>
            <option value="1">line</option>
            <option value="2">parabola</option>
-         </select></label></p>
-    <p id="ep-auto-row"><label><input type="checkbox" id="ep-global" checked> Global search first</label>
-       <label><input type="checkbox" id="ep-widen" checked> Widen a range when a parameter ends at its edge</label>
-       <label>Resolved hyperfine lines <select id="ep-structure">
-           <option value="search" selected>weigh them in the search</option>
-           <option value="fit">weigh them in the whole fit</option>
-           <option value="off">ignore (fit the plain spectrum)</option>
-         </select></label></p>
-    <p class="note">The automatic method simulates every spectrum with EasySpyn's <code>pepper</code>, like esfit, but gets there with far fewer simulations: component weights, the overall scale and a fitted baseline are solved exactly at every step; changing only a line width reuses the last powder pattern; S = 1/2 components are first simulated by perturbation theory, then exactly; and it starts from the best of many quasi-random points within the ± ranges (a coarse search), takes a few least-squares steps from the best six and refines the best two, and then refines on all the data. Line widths and strains are searched from zero to at least three times their start value, whatever their ± range, and a parameter that ends at the edge of its range gets a wider range and a new search. So give generous ranges for parameters you do not know well, such as hyperfine couplings. Where the spectrum shows resolved hyperfine lines (a regular spacing, found automatically), the search also starts couplings at that spacing with narrow lines, and weighs the fine structure as much as the overall shape, so it does not settle for one broad line through the middle. The last refining fits the plain spectrum; if it still drifts to broad lines (the model then describes the overall shape better than the lines), choose <em>weigh them in the whole fit</em>, and consider what the model lacks: an anisotropic coupling, A strain, or a second species. With g symmetry <em>detect</em>, a quick fit without the nuclei first decides whether g is isotropic, axial or rhombic.</p>
-    <p class="note">The gradient-descent variant replaces the least-squares steps by Adam, the optimizer used with <a href="https://github.com/follmerlab/torchspin">torchspin</a>, the differentiable PyTorch port of EasySpin. PyTorch cannot run in a web page, so the gradients here come from finite differences; it is slower than least squares and mainly for comparison. <em>Save torchspin script</em> writes a Python script that runs the same gradient-descent fit on your computer with torchspin's exact (autograd) gradients, on a GPU if you have one. Gradient descent only goes downhill from where it starts, so run an automatic fit first and save the script from its result.</p>
-    <p><label>Leave out of the fit (mT) <input type="text" id="ep-exclude" placeholder="e.g. 335-338" style="width:12rem"></label>
-       <label>Time limit (s) <input type="number" id="ep-maxtime" min="1" step="1" placeholder="none" style="width:5rem"></label>
-       <label>Random seed <input type="number" id="ep-seed" step="1" placeholder="random" style="width:6rem"></label>
-       <label>Orientation grid <input type="number" id="ep-grid" min="5" max="200" step="1" placeholder="auto" style="width:5rem"></label></p>
-    <p class="note">The simulation is scaled to the data by least squares, as esfit's <code>AutoScale</code> does. Global algorithms search the whole ± range and take longer. The time limit stops the search (not lsqnonlin); the uncertainties are then estimated from a few more simulations. The orientation grid (EasySpin's <code>GridSize</code>) can be raised when a powder pattern looks ragged.</p>
+         </select></label>
+       <label>Leave out of the fit (mT) <input type="text" id="ep-exclude" placeholder="e.g. 335-338" style="width:12rem"></label>
+       <label>Random seed <input type="number" id="ep-seed" step="1" placeholder="random" style="width:6rem"></label></p>
+    <p id="ep-fit-status" class="note" role="status"></p>
   </fieldset>
 
-  <p>
-    <button type="button" id="ep-sim">Simulate</button>
-    <button type="button" id="ep-fit" disabled>▶ Fit</button>
-    <button type="button" id="ep-stop" disabled>■ Stop</button>
-    <button type="button" id="ep-revert" disabled>Back to the starting values</button>
-  </p>
-  <p id="ep-fit-status" class="note" role="status"></p>
-
   <p><label><input type="checkbox" id="ep-show-comps" checked> Show each component</label>
+     <label><input type="checkbox" id="ep-show-start" checked> Show the start</label>
      <label><input type="checkbox" id="ep-show-res" checked> Show the residuals</label>
+     <label><input type="checkbox" id="ep-show-trace" checked> Show the rmsd trace</label>
      <label>Simulation
        <select id="ep-layout">
          <option value="overlay" selected>over the spectrum</option>
@@ -141,26 +150,29 @@
     <button type="button" id="ep-svg">Save SVG</button>
     <button type="button" id="ep-csv" disabled>Save curves (CSV)</button>
     <button type="button" id="ep-report-save" disabled>Save report</button>
+    <button type="button" id="ep-torch" disabled>Save TorchSpin script (.py)</button>
     <button type="button" id="ep-matlab" disabled>Save EasySpin script (.m)</button>
-    <button type="button" id="ep-python" disabled>Save EasySpyn script (.py)</button>
-    <button type="button" id="ep-torch" disabled>Save torchspin script (.py)</button>
   </p>
   <p>
     <button type="button" id="ep-save-params">Save parameters (JSON)</button>
     <label>Load parameters <input type="file" id="ep-load-params" accept=".json" aria-label="Parameter file"></label>
   </p>
+  <p class="note">The TorchSpin script holds the model, the corrected spectrum and the fit function, and runs the same <code>esfit</code> (and, in JupyterLab, the <code>FitPanel</code>) with PyTorch on your computer.</p>
 
   <h4>Names and colors</h4>
   <p><label class="trace-color" style="margin-left:0">Data <input type="color" id="ep-color-data" value="#1a1a1a"></label>
      <label class="trace-size">width <input type="number" id="ep-width-data" min="0.25" max="20" step="0.25" value="1.5"></label>
      <label class="trace-color">Simulation <input type="color" id="ep-color-sim" value="#d62728"></label>
      <label class="trace-size">width <input type="number" id="ep-width-sim" min="0.25" max="20" step="0.25" value="2"></label>
-     <label class="trace-color">Residuals <input type="color" id="ep-color-res" value="#7f7f7f"></label>
+     <label class="trace-color">Start <input type="color" id="ep-color-start" value="#000000"></label>
+     <label class="trace-size">width <input type="number" id="ep-width-start" min="0.25" max="20" step="0.25" value="1"></label>
+     <label class="trace-color">Residuals <input type="color" id="ep-color-res" value="#1f5fbf"></label>
      <label class="trace-size">width <input type="number" id="ep-width-res" min="0.25" max="20" step="0.25" value="1"></label></p>
   <p class="note">Component names are shown in the legend (LaTeX-style text works: <code>^{2+}</code>, <code>_{2}</code>). The swatch and box beside each name set its color and line width.</p>
   <div id="ep-names"></div>
 
   <pre id="ep-report" style="display:none; overflow-x:auto; font-size:.8rem"></pre>
+  <p class="note">How it runs: PyTorch cannot run in a web page, so a small stand-in (<code>torchnp</code>) provides the part of torch's API that TorchSpin's <code>pepper</code>, <code>garlic</code>, <code>chili</code> and <code>esfit</code> use, on NumPy; TorchSpin itself is installed unchanged from PyPI. On test spin systems (strains, Cu(II) with four <sup>14</sup>N, Mn(II), high-spin Fe(III), nitroxides, all three solvers) its spectra agree with TorchSpin on PyTorch to 10<sup>−12</sup>. Without PyTorch there are no autograd gradients: the gradient-based methods use finite differences, and the TorchSpin script runs the fit with PyTorch.</p>
 </div>
 <!-- loaded when the section is opened (public/js/toolloader.js) -->
 <script type="text/x-lazy" data-proofer-ignore data-src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
