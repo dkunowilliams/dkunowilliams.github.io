@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { ELEMENTS, SYMBOLS, readCif, readRes, readXyz, readCube, isosurface, fragmentsOf, eigSym } from './molformats.js?v=5';
-import { SPIN_AXIS, gifFrames, boundsOf, frameSize, encodeGif, spinner, periodLabel } from './gifspin.js?v=1';
+import { SPIN_AXIS, gifFrames, gifDelay, gifSizeText, boundsOf, frameSize, encodeGif, encodeMp4, spinner, periodLabel } from './gifspin.js?v=4';
 
 const $ = id => document.getElementById(id);
 const root = $('dv');
@@ -1326,7 +1326,9 @@ $('dv-spin-speed').addEventListener('input', updateSpinLabel);
 
 // The GIF (gifspin.js): framed tightly at the chosen size at 1200 dpi, 50 frames a second; optimization steps are
 // blended in between so the motion is smooth too.
-$('dv-save-gif').addEventListener('click', async () => {
+$('dv-save-gif').addEventListener('click', () => saveAnimation('gif'));
+$('dv-save-mp4').addEventListener('click', () => saveAnimation('mp4'));
+async function saveAnimation(format) {
   if (!mol.atoms.length || exporting) return;
   exporting = true;
   stopStepPlay();
@@ -1336,17 +1338,18 @@ $('dv-save-gif').addEventListener('click', async () => {
   const probe = animationFrames(2);
   const turnAlone = !probe;               // no vibration or optimization: a turn of the molecule
   const doSpin = spin || turnAlone;
+  const fps = parseInt($('dv-gif-fps').value, 10) || 50;
   let n, cycles = 1, anim = null, seconds;
-  if (!probe) { n = gifFrames(P); seconds = P; } // one turn at the slider's speed
+  if (!probe) { n = gifFrames(P, fps); seconds = P; } // one turn at the slider's speed
   else if (probe.loop) {
     cycles = doSpin ? Math.max(1, Math.round(P / probe.seconds)) : 1;
     seconds = doSpin ? P : probe.seconds;
-    n = gifFrames(seconds);
-    anim = animationFrames(Math.max(24, Math.round(n / cycles)));
+    n = gifFrames(seconds, fps);
+    anim = animationFrames(Math.max(12, Math.round(n / cycles)));
   } else {
     anim = probe;
     seconds = doSpin ? Math.max(P, anim.seconds) : anim.seconds;
-    n = Math.max(anim.frames.length, gifFrames(seconds));
+    n = Math.max(anim.frames.length, gifFrames(seconds, fps));
   }
   const L = anim ? anim.frames.length : 0;
   const frameAt = k => {
@@ -1360,26 +1363,29 @@ $('dv-save-gif').addEventListener('click', async () => {
   const spheres = [];
   (anim ? anim.frames : [mol.atoms.map(a => a.pos)]).forEach(Pf => Pf.forEach((p, i) => spheres.push({ c: new THREE.Vector3(p[0], p[1], p[2]), r: atomRadius(mol.atoms[i].el) })));
   const bounds = boundsOf(spheres, camera, doSpin, pivot);
-  const { w, h, ss } = frameSize(renderer, bounds, parseInt($('dv-gif-width').value, 10) || 2400);
+  const { w, h, ss } = frameSize(renderer, bounds, parseInt($('dv-gif-width').value, 10) || 800);
   const zoom = camera.zoom;
   try {
-    say('Making the GIF: loading the encoder…');
-    const bytes = await encodeGif({ renderer, camera, bounds, w, h, ss, n,
-      delay: Math.max(20, Math.round(seconds * 1000 / n / 10) * 10), holdLast: !!(anim && !anim.loop && !doSpin),
+    const what = format === 'mp4' ? 'video' : 'GIF';
+    say(`Making the ${what}: loading the encoder…`);
+    const common = { renderer, camera, bounds, w, h, ss, n,
       frame: k => { if (doSpin && k) rotateView(SPIN_AXIS, 2 * Math.PI / n, pivot); if (anim) { displaced = frameAt(k); placeAll(); } draw(); },
-      progress: k => say(`Making the GIF: frame ${k + 1} of ${n}…`) });
+      progress: k => say(`Making the ${what}: frame ${k + 1} of ${n}…`) };
+    let bytes, W = w, H = h;
+    if (format === 'mp4') ({ bytes, width: W, height: H } = await encodeMp4({ ...common, fps: n / seconds }));
+    else bytes = await encodeGif({ ...common, delay: gifDelay(seconds, n), colors: parseInt($('dv-gif-colors').value, 10) || 256, holdLast: !!(anim && !anim.loop && !doSpin) });
     if (doSpin) rotateView(SPIN_AXIS, 2 * Math.PI / n, pivot); // a full turn: back where it started
-    const name = baseName() + (anim ? '_' + anim.label : '') + (doSpin ? '_turn' : '') + '.gif';
-    download(new Blob([bytes], { type: 'image/gif' }), name);
-    say(`Saved ${[anim ? anim.what : '', doSpin ? 'a turn of the molecule' : ''].filter(Boolean).join(' with ')} as a GIF (${n} frames, ${w} × ${h} pixels, ${(w / 1200).toFixed(1)} × ${(h / 1200).toFixed(1)} in at 1200 dpi, ${Math.round(n / seconds)} frames a second, ${(bytes.length / 1048576).toFixed(1)} MB).`);
+    const name = baseName() + (anim ? '_' + anim.label : '') + (doSpin ? '_turn' : '') + '.' + format;
+    download(new Blob([bytes], { type: format === 'mp4' ? 'video/mp4' : 'image/gif' }), name);
+    say(`Saved ${[anim ? anim.what : '', doSpin ? 'a turn of the molecule' : ''].filter(Boolean).join(' with ')} as ${format === 'mp4' ? 'an MP4 video' : 'a GIF'} (${gifSizeText(W, H, bytes, n, seconds)}).`);
   } catch (err) {
-    say('Could not make the GIF: ' + err.message);
+    say(`Could not make the ${format === 'mp4' ? 'video' : 'GIF'}: ` + err.message);
   } finally {
     resize();
     camera.zoom = zoom; camera.updateProjectionMatrix();
     displaced = held; placeAll(); exporting = false;
   }
-});
+}
 
 // ------------------------------------------------------------------ files
 let files = [];       // { name, data (from Python) }

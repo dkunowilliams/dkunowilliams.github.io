@@ -2,17 +2,25 @@
  * gifspin.js - the turning molecule and the GIF export shared by the DFT tool and the structure viewer.
  *
  * GIFs: the structure is framed tightly (with room for the whole turn or animation) and drawn at the chosen size
- * (inches at 1200 dpi), supersampled and scaled down for smooth edges. Each frame gets its own 256 colors, picked by
+ * (pixels on the longer side, or inches at 1200 dpi), supersampled and scaled down for smooth edges. Each frame gets its own 256 colors, picked by
  * median cut from the frame's full 24-bit colors (finer than gifenc's own 16-bit quantizer, so shaded spheres do not
  * band), and is encoded at once, so long animations do not hold every frame in memory. 50 frames a second is the
- * fastest GIF timing browsers play as written (a 20 ms delay; shorter ones are slowed to 100 ms).
+ * fastest GIF timing browsers play as written (a 20 ms delay; shorter ones are slowed to 100 ms); 25 or 20 frames a
+ * second and the small sizes make files many times smaller, for the web, e-mail and slides.
  */
 import * as THREE from 'three';
 
 export const GIF_LIB = 'https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js';
 export const GIF_FPS = 50, GIF_MAX_FRAMES = 900;
 export const SPIN_AXIS = new THREE.Vector3(0, 1, 0); // the view's vertical axis
-export const gifFrames = seconds => Math.round(Math.min(GIF_MAX_FRAMES, Math.max(48, seconds * GIF_FPS)));
+// frames for an animation of `seconds` at fps frames a second (at least one second's worth)
+export const gifFrames = (seconds, fps = GIF_FPS) => Math.round(Math.min(GIF_MAX_FRAMES, Math.max(fps, seconds * fps)));
+// the delay between frames in ms: GIF delays count hundredths of a second
+export const gifDelay = (seconds, n) => Math.max(20, Math.round(seconds * 1000 / n / 10) * 10);
+// how a saved GIF's size reads in the status line
+export const gifSizeText = (w, h, bytes, n, seconds) => /* also for videos */ `${n} frames, ${w} × ${h} pixels` +
+  (Math.max(w, h) >= 1200 ? `, ${(w / 1200).toFixed(1)} × ${(h / 1200).toFixed(1)} in at 1200 dpi` : '') +
+  `, ${Math.round(n / seconds)} frames a second, ${(bytes.length / 1048576).toFixed(1)} MB`;
 
 // lets the page update between frames; a message, unlike setTimeout, is not slowed to once a second in a background tab
 export const yieldNow = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
@@ -139,44 +147,95 @@ export function frameSize(renderer, bounds, long) {
   return { w, h, ss: Math.min(2, maxDraw / Math.max(w, h)) };
 }
 
-/**
- * Encode n frames as a looping GIF. The camera is framed on bounds and the renderer drawn at w x h (times ss) while
- * it runs; both are put back afterwards (call the viewer's own resize then). frame(k) gets each frame ready (turn the
- * view, move the atoms) and draws it into renderer.domElement. progress(k) is called every other frame.
- * Returns the GIF's bytes.
- */
-export async function encodeGif({ renderer, camera, bounds, w, h, ss, n, delay, frame, progress, holdLast = false }) {
-  const { GIFEncoder } = await import(GIF_LIB);
+// Draws the frames with the camera framed on bounds and the renderer at W x H (times ss), then puts both back
+// (call the viewer's own resize then). each(k, ctx, canvas) gets every frame, drawn on a W x H 2D canvas.
+async function framed({ renderer, camera, bounds, W, H, ss, n, frame, progress, each }) {
   const saved = { left: camera.left, right: camera.right, top: camera.top, bottom: camera.bottom, zoom: camera.zoom };
   const ratio = renderer.getPixelRatio(), size = renderer.getSize(new THREE.Vector2());
   const out = document.createElement('canvas');
-  out.width = w; out.height = h;
+  out.width = W; out.height = H;
   const ctx = out.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   try {
     [camera.left, camera.right, camera.bottom, camera.top] = bounds; camera.zoom = 1;
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(1);
-    renderer.setSize(Math.round(w * ss), Math.round(h * ss), false);
-    const gif = GIFEncoder();
-    const cache = new Int16Array(1 << 21);
+    renderer.setSize(Math.round(W * ss), Math.round(H * ss), false);
     for (let k = 0; k < n; k++) {
       frame(k);
-      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h);
-      ctx.drawImage(renderer.domElement, 0, 0, w, h);
-      const px = ctx.getImageData(0, 0, w, h).data;
-      const palette = medianCutPalette(px);
-      gif.writeFrame(indexFrame(px, palette, cache), w, h, k === 0 ? { palette, delay, repeat: 0 } : { palette, delay: holdLast && k === n - 1 ? 1500 : delay });
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+      ctx.drawImage(renderer.domElement, 0, 0, W, H);
+      await each(k, ctx, out);
       if (k % 2 === 0) { if (progress) progress(k); await yieldNow(); }
     }
-    gif.finish();
-    return gif.bytes();
   } finally {
     Object.assign(camera, saved);
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(ratio);
     renderer.setSize(size.x, size.y, false);
   }
+}
+
+/**
+ * Encode n frames as a looping GIF. The camera is framed on bounds and the renderer drawn at w x h (times ss) while
+ * it runs; both are put back afterwards (call the viewer's own resize then). frame(k) gets each frame ready (turn the
+ * view, move the atoms) and draws it into renderer.domElement. progress(k) is called every other frame.
+ * Returns the GIF's bytes.
+ */
+export async function encodeGif({ renderer, camera, bounds, w, h, ss, n, delay, frame, progress, holdLast = false, colors = 256 }) {
+  const { GIFEncoder } = await import(GIF_LIB);
+  const gif = GIFEncoder();
+  const cache = new Int16Array(1 << 21);
+  await framed({ renderer, camera, bounds, W: w, H: h, ss, n, frame, progress, each: (k, ctx) => {
+    const px = ctx.getImageData(0, 0, w, h).data;
+    const palette = medianCutPalette(px, colors);
+    const colorDepth = Math.max(2, Math.ceil(Math.log2(palette.length))); // shorter codes for fewer colors
+    gif.writeFrame(indexFrame(px, palette, cache), w, h, k === 0 ? { palette, delay, repeat: 0, colorDepth } : { palette, delay: holdLast && k === n - 1 ? 1500 : delay, colorDepth });
+  } });
+  gif.finish();
+  return gif.bytes();
+}
+
+// MP4: H.264 through the browser's own video encoder (WebCodecs), packed by mp4-muxer. Many times smaller than a
+// GIF of the same frames, in full color, and it plays in PowerPoint, Keynote, Google Slides and web pages.
+export const MP4_LIB = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
+export const mp4Supported = () => typeof window.VideoEncoder === 'function' && typeof window.VideoFrame === 'function';
+async function mp4Config(w, h, fps) {
+  // H.264 wants even sizes; big frames need a high level, and some encoders stop at 4096 pixels: shrink until one fits
+  const codecs = ['avc1.640034', 'avc1.640033', 'avc1.64002a', 'avc1.640028', 'avc1.4d0034', 'avc1.4d0028', 'avc1.42003e', 'avc1.42001f'];
+  for (let k = 1; k > 0.1; k *= 0.85) {
+    const width = Math.max(16, Math.round(w * k / 2) * 2), height = Math.max(16, Math.round(h * k / 2) * 2);
+    const bitrate = Math.round(Math.min(6e7, Math.max(6e5, width * height * fps * 0.1)));
+    for (const codec of codecs) {
+      const cfg = { codec, width, height, bitrate, framerate: fps, avc: { format: 'avc' } };
+      try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return cfg; } catch (e) { /* next */ }
+    }
+  }
+  throw new Error('this browser cannot encode H.264 video');
+}
+/** Encode n frames at fps as an MP4 (same framing and frame(k) as encodeGif). Returns { bytes, width, height }. */
+export async function encodeMp4({ renderer, camera, bounds, w, h, ss, n, fps, frame, progress }) {
+  if (!mp4Supported()) throw new Error('this browser cannot make videos (it has no WebCodecs); use a recent Chrome, Edge, Safari or Firefox, or save a GIF');
+  const { Muxer, ArrayBufferTarget } = await import(MP4_LIB);
+  const cfg = await mp4Config(w, h, fps);
+  const W = cfg.width, H = cfg.height;
+  const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width: W, height: H, frameRate: fps }, fastStart: 'in-memory' });
+  let failure = null;
+  const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: e => { failure = e; } });
+  enc.configure(cfg);
+  const dt = 1e6 / fps;
+  await framed({ renderer, camera, bounds, W, H, ss, n, frame, progress, each: async (k, ctx, canvas) => {
+    if (failure) throw failure;
+    const vf = new VideoFrame(canvas, { timestamp: Math.round(k * dt), duration: Math.round(dt) });
+    enc.encode(vf, { keyFrame: k % Math.max(1, Math.round(2 * fps)) === 0 });
+    vf.close();
+    while (enc.encodeQueueSize > 6) await new Promise(r => setTimeout(r, 2)); // let the encoder keep up
+  } });
+  await enc.flush();
+  enc.close();
+  if (failure) throw failure;
+  muxer.finalize();
+  return { bytes: new Uint8Array(muxer.target.buffer), width: W, height: H };
 }
 
 /**

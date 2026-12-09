@@ -10,7 +10,7 @@ import {
   isosurface, distance, angle, torsion, packStructure, fragmentsOf, hydrogenBonds, closeContacts, fitPlane, planeAngle,
   coordination, growStructure,
 } from './molformats.js?v=5';
-import { SPIN_AXIS, gifFrames, boundsOf, sceneSpheres, frameSize, encodeGif, spinner, periodLabel } from './gifspin.js?v=1';
+import { SPIN_AXIS, gifFrames, gifDelay, gifSizeText, boundsOf, sceneSpheres, frameSize, encodeGif, encodeMp4, spinner, periodLabel } from './gifspin.js?v=4';
 
 const $ = id => document.getElementById(id);
 const toolRoot = $('mv');
@@ -1262,26 +1262,31 @@ const liveSpin = spinner({ enabled: () => $('mv-spin').checked, speed: spinSpeed
   turn: a => rotateView(SPIN_AXIS, a, structureCentre()) });
 $('mv-spin').addEventListener('change', () => liveSpin.start());
 $('mv-spin-speed').addEventListener('input', updateSpinLabel);
-$('mv-gif').addEventListener('click', async () => {
+$('mv-gif').addEventListener('click', () => saveTurn('gif'));
+$('mv-mp4').addEventListener('click', () => saveTurn('mp4'));
+async function saveTurn(format) {
   if (!needStructure() || exportingGif) return;
   exportingGif = true;
-  const seconds = 360 / spinSpeed(), n = gifFrames(seconds);
+  const seconds = 360 / spinSpeed(), n = gifFrames(seconds, parseInt($('mv-gif-fps').value, 10) || 50);
   const pivot = structureCentre();
   const bounds = boundsOf(sceneSpheres(exportGroups()), camera, true, pivot);
-  const { w, h, ss } = frameSize(renderer, bounds, parseInt($('mv-gif-size').value, 10) || 2400);
+  const { w, h, ss } = frameSize(renderer, bounds, parseInt($('mv-gif-size').value, 10) || 800);
   const zoom = camera.zoom;
   selGroup.visible = false; contactGroup.visible = false;
   try {
-    say('Making the GIF: loading the encoder…');
-    const bytes = await encodeGif({ renderer, camera, bounds, w, h, ss, n,
-      delay: Math.max(20, Math.round(seconds * 1000 / n / 10) * 10),
+    const what = format === 'mp4' ? 'video' : 'GIF';
+    say(`Making the ${what}: loading the encoder…`);
+    const common = { renderer, camera, bounds, w, h, ss, n,
       frame: k => { if (k) rotateView(SPIN_AXIS, 2 * Math.PI / n, pivot); updateOctants(); renderer.render(scene, camera); },
-      progress: k => say(`Making the GIF: frame ${k + 1} of ${n}…`) });
+      progress: k => say(`Making the ${what}: frame ${k + 1} of ${n}…`) };
+    let bytes, W = w, H = h;
+    if (format === 'mp4') ({ bytes, width: W, height: H } = await encodeMp4({ ...common, fps: n / seconds }));
+    else bytes = await encodeGif({ ...common, delay: gifDelay(seconds, n), colors: parseInt($('mv-gif-colors').value, 10) || 256 });
     rotateView(SPIN_AXIS, 2 * Math.PI / n, pivot); // a full turn: back where it started
-    download(new Blob([bytes], { type: 'image/gif' }), baseName() + '_turn.gif');
-    say(`Saved a turn of the structure as a GIF (${n} frames, ${w} × ${h} pixels, ${(w / 1200).toFixed(1)} × ${(h / 1200).toFixed(1)} in at 1200 dpi, ${Math.round(n / seconds)} frames a second, ${(bytes.length / 1048576).toFixed(1)} MB).`);
+    download(new Blob([bytes], { type: format === 'mp4' ? 'video/mp4' : 'image/gif' }), baseName() + '_turn.' + format);
+    say(`Saved a turn of the structure as ${format === 'mp4' ? 'an MP4 video' : 'a GIF'} (${gifSizeText(W, H, bytes, n, seconds)}).`);
   } catch (err) {
-    say('Could not make the GIF: ' + err.message);
+    say(`Could not make the ${format === 'mp4' ? 'video' : 'GIF'}: ` + err.message);
   } finally {
     selGroup.visible = true; contactGroup.visible = true;
     resize();
@@ -1289,7 +1294,7 @@ $('mv-gif').addEventListener('click', async () => {
     requestRender();
     exportingGif = false;
   }
-});
+}
 $('mv-glb').addEventListener('click', () => {
   if (!needStructure()) return;
   const exporter = new GLTFExporter();
