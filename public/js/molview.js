@@ -10,6 +10,7 @@ import {
   isosurface, distance, angle, torsion, packStructure, fragmentsOf, hydrogenBonds, closeContacts, fitPlane, planeAngle,
   coordination, growStructure,
 } from './molformats.js?v=5';
+import { SPIN_AXIS, gifFrames, boundsOf, sceneSpheres, frameSize, encodeGif, spinner, periodLabel } from './gifspin.js?v=1';
 
 const $ = id => document.getElementById(id);
 const toolRoot = $('mv');
@@ -111,13 +112,16 @@ controls.addEventListener('change', requestRender);
 const ROTATE_PER_VIEW = Math.PI;
 const pointers = new Map();
 let spin = null; // { x, y, roll }
+let spinPivot = null, exportingGif = false; // the spin's centre (found again after each rebuild); a GIF being made
 const rotQ = new THREE.Quaternion(), rotAxis = new THREE.Vector3(), rotOffset = new THREE.Vector3();
-function rotateView(axisCam, angle) {
+// turns the view about the screen centre, or about pivot (a world point that then stays put on screen)
+function rotateView(axisCam, angle, pivot) {
   if (!(Math.abs(angle) > 1e-6)) return;
   rotAxis.copy(axisCam).normalize().applyQuaternion(camera.quaternion);
   rotQ.setFromAxisAngle(rotAxis, -angle); // turning the camera one way turns the molecule the other way
-  rotOffset.copy(camera.position).sub(controls.target).applyQuaternion(rotQ);
-  camera.position.copy(controls.target).add(rotOffset);
+  if (pivot) controls.target.sub(pivot).applyQuaternion(rotQ).add(pivot);
+  rotOffset.copy(camera.position).sub(pivot || controls.target).applyQuaternion(rotQ);
+  camera.position.copy(pivot || controls.target).add(rotOffset);
   camera.up.applyQuaternion(rotQ);
   camera.lookAt(controls.target);
   requestRender();
@@ -350,6 +354,7 @@ const isDashed = (i, j) => Boolean(structure && structure.dashed && structure.da
 
 // ---------- build the scene
 function rebuild() {
+  spinPivot = null;
   clearGroup(molGroup); clearGroup(labelGroup); clearGroup(extraGroup);
   overlay.cell = []; overlay.hb = [];
   matCache.forEach(m => m.dispose()); matCache = new Map();
@@ -1237,6 +1242,53 @@ $('mv-tiff').addEventListener('click', () => {
   const canvas = renderToCanvas(W, H, $('mv-transparent').checked);
   download(encodeTiff(canvas.getContext('2d').getImageData(0, 0, W, H), dpi), baseName() + '.tif');
   say(`Saved ${W} × ${H} TIFF.`);
+});
+// ---------- spinning and GIF (gifspin.js, shared with the DFT tool)
+const exportGroups = () => [molGroup, surfGroup, extraGroup, measureGroup, planeGroup];
+// the centre of what is drawn: spins turn in place about it, even after the view was panned
+function structureCentre() {
+  if (spinPivot) return spinPivot;
+  const sp = sceneSpheres([molGroup]);
+  const c = new THREE.Vector3();
+  sp.forEach(q => c.add(q.c));
+  spinPivot = sp.length ? c.divideScalar(sp.length) : controls.target.clone();
+  return spinPivot;
+}
+const spinSpeed = () => parseFloat($('mv-spin-speed').value) || 45;
+function updateSpinLabel() { $('mv-spin-label').textContent = periodLabel(spinSpeed()); }
+updateSpinLabel();
+const liveSpin = spinner({ enabled: () => $('mv-spin').checked, speed: spinSpeed,
+  paused: () => exportingGif || !!spin || pointers.size > 0 || (section && !section.open) || !structure,
+  turn: a => rotateView(SPIN_AXIS, a, structureCentre()) });
+$('mv-spin').addEventListener('change', () => liveSpin.start());
+$('mv-spin-speed').addEventListener('input', updateSpinLabel);
+$('mv-gif').addEventListener('click', async () => {
+  if (!needStructure() || exportingGif) return;
+  exportingGif = true;
+  const seconds = 360 / spinSpeed(), n = gifFrames(seconds);
+  const pivot = structureCentre();
+  const bounds = boundsOf(sceneSpheres(exportGroups()), camera, true, pivot);
+  const { w, h, ss } = frameSize(renderer, bounds, parseInt($('mv-gif-size').value, 10) || 2400);
+  const zoom = camera.zoom;
+  selGroup.visible = false; contactGroup.visible = false;
+  try {
+    say('Making the GIF: loading the encoder…');
+    const bytes = await encodeGif({ renderer, camera, bounds, w, h, ss, n,
+      delay: Math.max(20, Math.round(seconds * 1000 / n / 10) * 10),
+      frame: k => { if (k) rotateView(SPIN_AXIS, 2 * Math.PI / n, pivot); updateOctants(); renderer.render(scene, camera); },
+      progress: k => say(`Making the GIF: frame ${k + 1} of ${n}…`) });
+    rotateView(SPIN_AXIS, 2 * Math.PI / n, pivot); // a full turn: back where it started
+    download(new Blob([bytes], { type: 'image/gif' }), baseName() + '_turn.gif');
+    say(`Saved a turn of the structure as a GIF (${n} frames, ${w} × ${h} pixels, ${(w / 1200).toFixed(1)} × ${(h / 1200).toFixed(1)} in at 1200 dpi, ${Math.round(n / seconds)} frames a second, ${(bytes.length / 1048576).toFixed(1)} MB).`);
+  } catch (err) {
+    say('Could not make the GIF: ' + err.message);
+  } finally {
+    selGroup.visible = true; contactGroup.visible = true;
+    resize();
+    camera.zoom = zoom; camera.updateProjectionMatrix();
+    requestRender();
+    exportingGif = false;
+  }
 });
 $('mv-glb').addEventListener('click', () => {
   if (!needStructure()) return;

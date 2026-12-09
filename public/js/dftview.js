@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { ELEMENTS, SYMBOLS, readCif, readRes, readXyz, readCube, isosurface, fragmentsOf, eigSym } from './molformats.js?v=5';
+import { SPIN_AXIS, gifFrames, boundsOf, frameSize, encodeGif, spinner, periodLabel } from './gifspin.js?v=1';
 
 const $ = id => document.getElementById(id);
 const root = $('dv');
@@ -1308,116 +1309,23 @@ $('dv-save-glb').addEventListener('click', async () => {
 // spinning: in the viewer while "spin" is ticked, and in saved animations; the speed slider sets the turn's period
 const spinSpeed = () => parseFloat($('dv-spin-speed').value) || 45; // degrees per second
 const spinPeriod = () => 360 / spinSpeed();
-function updateSpinLabel() { const p = spinPeriod(); $('dv-spin-label').textContent = `${p < 10 ? p.toFixed(1) : Math.round(p)} s per turn`; }
+function updateSpinLabel() { $('dv-spin-label').textContent = periodLabel(spinSpeed()); }
 updateSpinLabel();
-let spinRaf = null, spinLast = 0;
-const SPIN_AXIS = new THREE.Vector3(0, 1, 0);
 // spins turn in place about the molecule's centre, even after the view was panned
 function molCentre() {
   const c = new THREE.Vector3();
   mol.atoms.forEach(a => { c.x += a.pos[0]; c.y += a.pos[1]; c.z += a.pos[2]; });
   return c.divideScalar(Math.max(1, mol.atoms.length));
 }
-function spinTick(now) {
-  if (!$('dv-anim-spin').checked) { spinRaf = null; return; }
-  const dt = Math.min(0.1, (now - spinLast) / 1000);
-  spinLast = now;
-  // paused while saving, while the mouse turns the view, or when the section is closed
-  if (!exporting && !gesture && (!section || section.open) && mol.atoms.length) rotateView(SPIN_AXIS, spinSpeed() * Math.PI / 180 * dt, molCentre());
-  spinRaf = requestAnimationFrame(spinTick);
-}
-$('dv-anim-spin').addEventListener('change', () => { if ($('dv-anim-spin').checked && !spinRaf) { spinLast = performance.now(); spinRaf = requestAnimationFrame(spinTick); } });
+// paused while saving, while the mouse turns the view, or when the section is closed
+const liveSpin = spinner({ enabled: () => $('dv-anim-spin').checked, speed: spinSpeed,
+  paused: () => exporting || !!gesture || (section && !section.open) || !mol.atoms.length,
+  turn: a => rotateView(SPIN_AXIS, a, molCentre()) });
+$('dv-anim-spin').addEventListener('change', () => liveSpin.start());
 $('dv-spin-speed').addEventListener('input', updateSpinLabel);
 
-// The GIF: the structure is framed tightly (with room for the whole turn or vibration) and drawn at the chosen
-// size at 1200 dpi, supersampled and scaled down for smooth edges. Each frame gets its own 256 colors, picked by
-// median cut from the frame's full 24-bit colors (finer than gifenc's own 16-bit quantizer, so shaded spheres do
-// not band), and is encoded at once, so long animations do not hold every frame in memory. 50 frames a second, the
-// fastest GIF timing browsers play as written (a 20 ms delay; shorter ones are slowed to 100 ms); optimization
-// steps are blended in between so the motion is smooth too.
-const GIF_LIB = 'https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js';
-// lets the page update between frames; a message, unlike setTimeout, is not slowed to once a second in a background tab
-const yieldNow = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
-function medianCutPalette(px, size = 256) {
-  // a histogram of the frame's colors (sampled for big frames), white kept apart as the background
-  const step = Math.max(1, Math.floor(px.length / 4 / 400000));
-  const hist = new Map();
-  for (let i = 0; i < px.length; i += 4 * step) {
-    const key = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2];
-    if (key !== 0xffffff) hist.set(key, (hist.get(key) || 0) + 1);
-  }
-  const keys = Int32Array.from(hist.keys()), counts = Float64Array.from(hist.values());
-  const ch = (k, c) => (k >> (16 - 8 * c)) & 255;
-  const palette = [[255, 255, 255]];
-  if (!keys.length) return palette;
-  const boxes = [{ idx: Array.from(keys.keys()) }];
-  const measure = box => {
-    let lo = [255, 255, 255], hi = [0, 0, 0], n = 0;
-    for (const i of box.idx) { const k = keys[i]; n += counts[i]; for (let c = 0; c < 3; c++) { const v = ch(k, c); if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v; } }
-    const r = [0, 1, 2].map(c => hi[c] - lo[c]);
-    box.axis = r.indexOf(Math.max(...r)); box.range = r[box.axis]; box.n = n;
-    box.score = box.idx.length > 1 ? box.range * Math.sqrt(n) : -1;
-  };
-  measure(boxes[0]);
-  while (boxes.length < size - 1) {
-    let best = 0;
-    for (let b = 1; b < boxes.length; b++) if (boxes[b].score > boxes[best].score) best = b;
-    const box = boxes[best];
-    if (box.score <= 0) break;
-    const c = box.axis;
-    box.idx.sort((i, j) => ch(keys[i], c) - ch(keys[j], c));
-    let acc = 0, cut = 1;
-    for (let t = 0; t < box.idx.length - 1; t++) { acc += counts[box.idx[t]]; if (acc >= box.n / 2) { cut = t + 1; break; } }
-    const right = { idx: box.idx.slice(cut) };
-    box.idx = box.idx.slice(0, cut);
-    measure(box); measure(right);
-    boxes.push(right);
-  }
-  for (const box of boxes) {
-    let r = 0, g = 0, b = 0, n = 0;
-    for (const i of box.idx) { const k = keys[i], w = counts[i]; r += ch(k, 0) * w; g += ch(k, 1) * w; b += ch(k, 2) * w; n += w; }
-    palette.push([Math.round(r / n), Math.round(g / n), Math.round(b / n)]);
-  }
-  return palette;
-}
-function indexFrame(px, palette, cache) {
-  // nearest palette color for every pixel, remembered per 21-bit color (7 bits a channel)
-  cache.fill(-1);
-  const out = new Uint8Array(px.length / 4), P = palette.length;
-  for (let i = 0, j = 0; i < px.length; i += 4, j++) {
-    const r = px[i], g = px[i + 1], b = px[i + 2];
-    const key = ((r >> 1) << 14) | ((g >> 1) << 7) | (b >> 1);
-    let best = cache[key];
-    if (best < 0) {
-      let d = Infinity;
-      for (let k = 0; k < P; k++) {
-        const q = palette[k], dr = r - q[0], dg = g - q[1], db = b - q[2];
-        const e = 2 * dr * dr + 4 * dg * dg + 3 * db * db;
-        if (e < d) { d = e; best = k; }
-      }
-      cache[key] = best;
-    }
-    out[j] = best;
-  }
-  return out;
-}
-// camera-space bounds of the structure in every frame, and for a turn about the view's vertical axis through pivot
-function gifBounds(frames, doSpin, pivot) {
-  camera.updateMatrixWorld();
-  const inv = camera.matrixWorldInverse, v = new THREE.Vector3();
-  const pc = pivot.clone().applyMatrix4(inv);
-  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, R = 0;
-  frames.forEach(P => P.forEach((p, i) => {
-    const r = atomRadius(mol.atoms[i].el);
-    v.set(p[0], p[1], p[2]).applyMatrix4(inv);
-    if (doSpin) R = Math.max(R, Math.hypot(v.x - pc.x, v.z - pc.z) + r);
-    else { x0 = Math.min(x0, v.x - r); x1 = Math.max(x1, v.x + r); }
-    y0 = Math.min(y0, v.y - r); y1 = Math.max(y1, v.y + r);
-  }));
-  if (doSpin) { x0 = pc.x - R; x1 = pc.x + R; }
-  const pad = 0.06 * Math.max(x1 - x0, y1 - y0);
-  return [x0 - pad, x1 + pad, y0 - pad, y1 + pad];
-}
+// The GIF (gifspin.js): framed tightly at the chosen size at 1200 dpi, 50 frames a second; optimization steps are
+// blended in between so the motion is smooth too.
 $('dv-save-gif').addEventListener('click', async () => {
   if (!mol.atoms.length || exporting) return;
   exporting = true;
@@ -1428,19 +1336,17 @@ $('dv-save-gif').addEventListener('click', async () => {
   const probe = animationFrames(2);
   const turnAlone = !probe;               // no vibration or optimization: a turn of the molecule
   const doSpin = spin || turnAlone;
-  const FPS = 50, MAXN = 900;
-  const frames = t => Math.round(Math.min(MAXN, Math.max(48, t * FPS)));
   let n, cycles = 1, anim = null, seconds;
-  if (!probe) { n = frames(P); seconds = P; } // one turn at the slider's speed
+  if (!probe) { n = gifFrames(P); seconds = P; } // one turn at the slider's speed
   else if (probe.loop) {
     cycles = doSpin ? Math.max(1, Math.round(P / probe.seconds)) : 1;
     seconds = doSpin ? P : probe.seconds;
-    n = frames(seconds);
+    n = gifFrames(seconds);
     anim = animationFrames(Math.max(24, Math.round(n / cycles)));
   } else {
     anim = probe;
     seconds = doSpin ? Math.max(P, anim.seconds) : anim.seconds;
-    n = Math.max(anim.frames.length, frames(seconds));
+    n = Math.max(anim.frames.length, gifFrames(seconds));
   }
   const L = anim ? anim.frames.length : 0;
   const frameAt = k => {
@@ -1450,56 +1356,27 @@ $('dv-save-gif').addEventListener('click', async () => {
     return anim.frames[a].map((p, i) => { const q = anim.frames[b][i]; return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f]; });
   };
   const pivot = molCentre();
-  // the frame: tight around the structure; its longer side is the chosen size (inches at 1200 dpi)
-  const [x0, x1, y0, y1] = gifBounds(anim ? anim.frames : [mol.atoms.map(a => a.pos)], doSpin, pivot);
-  const long = parseInt($('dv-gif-width').value, 10) || 2400;
-  const bw = x1 - x0, bh = y1 - y0;
-  const w = Math.max(2, Math.round(bw >= bh ? long : long * bw / bh)), h = Math.max(2, Math.round(bw >= bh ? long * bh / bw : long));
-  const gl = renderer.getContext(), vp = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
-  const maxDraw = Math.min(8192, vp[0], vp[1], gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
-  const ss = Math.min(2, maxDraw / Math.max(w, h));       // supersampling, within what this graphics card draws
-  const ratio = renderer.getPixelRatio();
-  const saved = { left: camera.left, right: camera.right, top: camera.top, bottom: camera.bottom, zoom: camera.zoom };
-  const out = document.createElement('canvas');
-  out.width = w; out.height = h;
-  const ctx = out.getContext('2d', { willReadFrequently: true });
-  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  // the frame: tight around the structure in every frame; its longer side is the chosen size (inches at 1200 dpi)
+  const spheres = [];
+  (anim ? anim.frames : [mol.atoms.map(a => a.pos)]).forEach(Pf => Pf.forEach((p, i) => spheres.push({ c: new THREE.Vector3(p[0], p[1], p[2]), r: atomRadius(mol.atoms[i].el) })));
+  const bounds = boundsOf(spheres, camera, doSpin, pivot);
+  const { w, h, ss } = frameSize(renderer, bounds, parseInt($('dv-gif-width').value, 10) || 2400);
+  const zoom = camera.zoom;
   try {
     say('Making the GIF: loading the encoder…');
-    const { GIFEncoder } = await import(GIF_LIB);
-    camera.left = x0; camera.right = x1; camera.bottom = y0; camera.top = y1; camera.zoom = 1;
-    camera.updateProjectionMatrix();
-    renderer.setPixelRatio(1);
-    renderer.setSize(Math.round(w * ss), Math.round(h * ss), false);
-    const delay = Math.max(20, Math.round(seconds * 1000 / n / 10) * 10);
-    const gif = GIFEncoder();
-    const cache = new Int16Array(1 << 21);
-    for (let k = 0; k < n; k++) {
-      if (doSpin && k) rotateView(SPIN_AXIS, 2 * Math.PI / n, pivot);
-      if (anim) { displaced = frameAt(k); placeAll(); }
-      draw();
-      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h);
-      ctx.drawImage(renderer.domElement, 0, 0, w, h);
-      const px = ctx.getImageData(0, 0, w, h).data;
-      const palette = medianCutPalette(px);
-      const last = anim && !anim.loop && !doSpin && k === n - 1;
-      gif.writeFrame(indexFrame(px, palette, cache), w, h, k === 0 ? { palette, delay, repeat: 0 } : { palette, delay: last ? 1500 : delay });
-      if (k % 2 === 0) { say(`Making the GIF: frame ${k + 1} of ${n}…`); await yieldNow(); }
-    }
+    const bytes = await encodeGif({ renderer, camera, bounds, w, h, ss, n,
+      delay: Math.max(20, Math.round(seconds * 1000 / n / 10) * 10), holdLast: !!(anim && !anim.loop && !doSpin),
+      frame: k => { if (doSpin && k) rotateView(SPIN_AXIS, 2 * Math.PI / n, pivot); if (anim) { displaced = frameAt(k); placeAll(); } draw(); },
+      progress: k => say(`Making the GIF: frame ${k + 1} of ${n}…`) });
     if (doSpin) rotateView(SPIN_AXIS, 2 * Math.PI / n, pivot); // a full turn: back where it started
-    gif.finish();
     const name = baseName() + (anim ? '_' + anim.label : '') + (doSpin ? '_turn' : '') + '.gif';
-    const bytes = gif.bytes();
     download(new Blob([bytes], { type: 'image/gif' }), name);
     say(`Saved ${[anim ? anim.what : '', doSpin ? 'a turn of the molecule' : ''].filter(Boolean).join(' with ')} as a GIF (${n} frames, ${w} × ${h} pixels, ${(w / 1200).toFixed(1)} × ${(h / 1200).toFixed(1)} in at 1200 dpi, ${Math.round(n / seconds)} frames a second, ${(bytes.length / 1048576).toFixed(1)} MB).`);
   } catch (err) {
     say('Could not make the GIF: ' + err.message);
   } finally {
-    Object.assign(camera, saved);
-    camera.updateProjectionMatrix();
-    renderer.setPixelRatio(ratio);
     resize();
-    camera.zoom = saved.zoom; camera.updateProjectionMatrix();
+    camera.zoom = zoom; camera.updateProjectionMatrix();
     displaced = held; placeAll(); exporting = false;
   }
 });

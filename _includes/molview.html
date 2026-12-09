@@ -138,7 +138,11 @@
        <button type="button" id="mv-tiff">Save TIFF</button>
        <button type="button" id="mv-svg">Save SVG</button>
        <button type="button" id="mv-glb">Save 3D model (GLB)</button></p>
-    <p class="note">Size, resolution and font come from the figure settings at the top of the page; with no height set there, images keep the viewer's proportions. SVG is a vector drawing of the atoms, bonds, labels and surfaces (surfaces are drawn opaque). GLB is a 3D model for PowerPoint, Blender or other 3D viewers. Selection highlights are left out of all of them.</p>
+    <p><label title="Turn the structure about the vertical axis of the view, here and in the saved GIF"><input type="checkbox" id="mv-spin"> Spin</label>
+       <label title="Degrees per second; a full turn takes 360 ÷ this">speed <input type="range" id="mv-spin-speed" min="5" max="180" step="5" value="45" style="width:7rem"></label> <span id="mv-spin-label">8 s per turn</span>
+       <label title="Longer side of the saved GIF at 1200 dpi; the structure is framed tightly, drawn at up to twice this and scaled down, each frame gets its own 256 colors, and it plays at 50 frames a second. Big sizes and slow turns make big files and take a while.">GIF <select id="mv-gif-size"><option value="1200">1 in (1200 px)</option><option value="2400" selected>2 in (2400 px)</option><option value="3600">3 in (3600 px)</option><option value="4800">4 in (4800 px)</option></select> at 1200 dpi</label>
+       <button type="button" id="mv-gif">Save spinning GIF</button></p>
+    <p class="note">Size, resolution and font come from the figure settings at the top of the page; with no height set there, images keep the viewer's proportions. SVG is a vector drawing of the atoms, bonds, labels and surfaces (surfaces are drawn opaque). GLB is a 3D model for PowerPoint, Blender or other 3D viewers. The GIF is one full turn at the spin speed, framed tightly around the structure, on the viewer's background. Selection highlights are left out of all of them.</p>
   </fieldset>
 </div>
 <script type="importmap">
