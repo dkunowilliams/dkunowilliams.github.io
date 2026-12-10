@@ -574,13 +574,15 @@ figcaption {
 
 /* Fixed heights keep a redrawn graph from growing into the dropdown below it; nothing can paint outside its box */
 
-#cv-plot, #uv-plot, #ir-plot, #mf-plot, #ep-plot {
+#cv-plot, #uv-plot, #ir-plot, #mf-plot, #ep-plot, #fl-plot, #fl-sv-plot {
   position: relative;
   overflow: hidden;
   height: clamp(420px, 36vw, 680px);
 }
 #mf-plot { height: clamp(520px, 46vw, 820px); }
 #ep-plot.ep-with-trace { height: clamp(560px, 48vw, 860px); }
+#fl-sv-plot { height: clamp(380px, 32vw, 560px); }
+#fl button.ep-small { font-size: .8rem; padding: .05rem .45rem; }
 
 #cv-sr-plot { position: relative; overflow: hidden; height: 440px; }
 #cv-sd-plots > div, #uv-kin-plot { position: relative; overflow: hidden; }

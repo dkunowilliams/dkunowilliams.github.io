@@ -1,0 +1,83 @@
+<div id="fl">
+  <p>Choose fluorescence emission and excitation spectra, and absorption spectra to plot with them. The fluorimeter's <code>.dat</code> files are read directly: <em>Luminescence Spectra</em> (emission, with the columns of both spectrometers) and <em>Excitation Spectra</em> (the excitation spectrum at the monitored emission wavelength, and the full emission matrix). Text and CSV files with wavelength in the first column and intensity in the next, including Cary UV-Vis files, are read too. Files stay on your computer.</p>
+  <p><input type="file" id="fl-files" data-drop multiple accept=".dat,.txt,.csv,.tsv,.asc" aria-label="Fluorescence and absorption spectra">
+     <button type="button" class="tool-reset" data-reset-tool="fl" data-tool-name="fluorescence">Reset tool</button></p>
+  <p class="sample-row">No data at hand? <button type="button" class="sample-btn" data-sample-input="fl-files"
+       data-sample-files="{{ '/public/samples/example-fluor-A-0mMQ.dat' | relative_url }},{{ '/public/samples/example-fluor-A-10mMQ.dat' | relative_url }},{{ '/public/samples/example-fluor-A-20mMQ.dat' | relative_url }},{{ '/public/samples/example-fluor-A-30mMQ.dat' | relative_url }},{{ '/public/samples/example-fluor-A-40mMQ.dat' | relative_url }},{{ '/public/samples/example-fluor-B-0mMQ.dat' | relative_url }},{{ '/public/samples/example-fluor-B-10mMQ.dat' | relative_url }},{{ '/public/samples/example-fluor-B-20mMQ.dat' | relative_url }},{{ '/public/samples/example-fluor-B-30mMQ.dat' | relative_url }},{{ '/public/samples/example-fluor-B-40mMQ.dat' | relative_url }},{{ '/public/samples/example-fluor-excitation.dat' | relative_url }},{{ '/public/samples/example-fluor-absorption.csv' | relative_url }}"
+       data-sample-names="Dye-0mMQ-solventA.dat,Dye-10mMQ-solventA.dat,Dye-20mMQ-solventA.dat,Dye-30mMQ-solventA.dat,Dye-40mMQ-solventA.dat,Dye-0mMQ-solventB.dat,Dye-10mMQ-solventB.dat,Dye-20mMQ-solventB.dat,Dye-30mMQ-solventB.dat,Dye-40mMQ-solventB.dat,Dye-excitation.dat,Dye-absorption.csv">Try example data</button>
+     <span class="sample-note">(simulated: emission spectra with 0–40 mM quencher in two solvents, an excitation spectrum and an absorption spectrum; download <a class="sample-link" href="{{ '/public/samples/example-fluor-A-0mMQ.dat' | relative_url }}" download>an emission file</a>, <a class="sample-link" href="{{ '/public/samples/example-fluor-excitation.dat' | relative_url }}" download>the excitation file</a> or <a class="sample-link" href="{{ '/public/samples/example-fluor-absorption.csv' | relative_url }}" download>the absorption file</a>)</span></p>
+
+  <fieldset style="border:1px solid #ddd; padding:.6rem 1rem; margin-bottom:1rem">
+    <legend>Plot options</legend>
+    <p><label>Wavelength from (nm) <input type="number" id="fl-min" step="any" style="width:6rem"></label>
+       <label>to <input type="number" id="fl-max" step="any" style="width:6rem"></label>
+       <span class="note">The range plotted and used for normalization. Leave blank for the full range.</span></p>
+    <p><label>Normalize
+      <select id="fl-norm">
+        <option value="none" selected>no (as measured)</option>
+        <option value="max">maximum = 1</option>
+        <option value="area">area = 1</option>
+        <option value="at">value at a wavelength = 1</option>
+      </select></label>
+      <label id="fl-norm-at-label" style="display:none">at <input type="number" id="fl-norm-at" step="any" style="width:6rem"> nm</label>
+      <label>within <input type="number" id="fl-norm-lo" step="any" style="width:6rem" placeholder="from"></label>
+      <label>– <input type="number" id="fl-norm-hi" step="any" style="width:6rem" placeholder="to"> nm</label>
+      <span class="note">Each spectrum is scaled on its own, using its points within the plotted range, or within these limits if given (for example, a maximum away from scattered excitation light).</span></p>
+    <p><label>Y axes
+      <select id="fl-axes">
+        <option value="one">one axis for all spectra</option>
+        <option value="split" selected>split: two y axes, left and right</option>
+        <option value="stack">stacked panels, upper and lower</option>
+      </select></label>
+      <label>left (upper) axis
+      <select id="fl-left">
+        <option value="auto" selected>automatic: absorption if loaded, else excitation</option>
+        <option value="abs">absorption (excitation with the emission)</option>
+        <option value="ex">excitation (absorption with the emission)</option>
+        <option value="both">absorption and excitation</option>
+      </select></label>
+      <span class="note">Emission is always on the right (lower) axis.</span>
+      <label><input type="checkbox" id="fl-axis-color" checked> color an axis like its spectrum when it has only one</label></p>
+    <p><label>Y-axis titles: left <input type="text" id="fl-ytitle-left" size="22" placeholder="automatic"></label>
+       <label>right / lower <input type="text" id="fl-ytitle-right" size="22" placeholder="automatic"></label>
+       <label><input type="checkbox" id="fl-show-window" checked> shade the Stern–Volmer integration window</label></p>
+  </fieldset>
+
+  <p class="note">Each spectrum's type (emission, excitation, absorption) is detected from the file and decides its axis; correct it below if needed. Legend names accept LaTeX-style text: <code>^{2}</code>, <code>_{2}</code>, <code>\textit{...}</code>, <code>\textbf{...}</code>, <code>\mu</code>, <code>\lambda</code>. Leave a name blank to use the file name.</p>
+  <div id="fl-list"></div>
+  <p id="fl-status" class="note" role="status">Ready. Choose a file.</p>
+  <div id="fl-plot"></div>
+  <p>
+    <button type="button" id="fl-png">Save PNG</button>
+    <button type="button" id="fl-svg">Save SVG</button>
+    <button type="button" id="fl-csv">Save data (CSV)</button>
+  </p>
+
+  <fieldset style="border:1px solid #ddd; padding:.6rem 1rem; margin:1.2rem 0 1rem">
+    <legend>Stern–Volmer analysis</legend>
+    <p class="note">The emission of each spectrum is integrated over a window (trapezoid rule, on the spectra as measured, not normalized). Within each series, F<sub>0</sub> is the integral of the spectrum without quencher ([Q] = 0; the mean if there are several), and F<sub>0</sub>/F is plotted against [Q] and fitted to F<sub>0</sub>/F = 1 + K<sub>SV</sub>[Q]. Series and concentrations are read from the file names (for example <code>…-20equivCl-…</code> or <code>…-5mMQ…</code>): the number with a unit that varies between the files is taken as [Q], and the rest of the name names the series. Edit them in the list above if they are wrong.</p>
+    <p><label>Integrate emission from <input type="number" id="fl-int-lo" step="any" style="width:6rem"></label>
+       <label>to <input type="number" id="fl-int-hi" step="any" style="width:6rem"> nm</label>
+       <button type="button" id="fl-int-auto" class="ep-small">Set to the emission band</button>
+       <label><input type="checkbox" id="fl-int-base"> subtract a straight baseline between the window's ends</label></p>
+    <p><label>Quencher in file names <input type="text" id="fl-qname" size="10" placeholder="automatic"></label>
+       <button type="button" id="fl-qread" class="ep-small">Read [Q] and series from file names</button>
+       <label>[Q] × <input type="number" id="fl-qscale" value="1" step="any" style="width:6rem"></label>
+       <label>unit <input type="text" id="fl-qunit" size="8" placeholder="equiv"></label>
+       <span class="note">For K<sub>SV</sub> in M<sup>−1</sup>, convert [Q] to M: e.g. equivalents × the fluorophore concentration in M.</span></p>
+    <p><label><input type="checkbox" id="fl-free-int"> fit the intercept too (F<sub>0</sub>/F = a + K<sub>SV</sub>[Q])</label>
+       <label>τ<sub>0</sub> (ns, optional) <input type="number" id="fl-tau" step="any" style="width:6rem"></label>
+       <span class="note">With the lifetime without quencher, k<sub>q</sub> = K<sub>SV</sub>/τ<sub>0</sub> is reported.</span></p>
+    <div id="fl-sv-table" style="overflow-x:auto"></div>
+    <p id="fl-sv-status" class="note" role="status"></p>
+    <div id="fl-sv-plot"></div>
+    <p>
+      <button type="button" id="fl-sv-png">Save PNG</button>
+      <button type="button" id="fl-sv-svg">Save SVG</button>
+      <button type="button" id="fl-sv-csv">Save Stern–Volmer data (CSV)</button>
+    </p>
+  </fieldset>
+</div>
+<!-- loaded when the section is opened (public/js/toolloader.js) -->
+<script type="text/x-lazy" data-proofer-ignore data-src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script type="text/x-lazy" data-proofer-ignore data-src="{{ '/public/js/fluor.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>

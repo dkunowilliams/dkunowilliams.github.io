@@ -24,6 +24,11 @@ description: Tools of Derek Kuno-Williams.
   {% include uvvis.html %}
 </details>
 
+<details class="disclosure tool" id="tool-fluor">
+  <summary><span class="role">Fluorescence spectra and Stern–Volmer</span><span class="org">Plot emission, excitation and absorption spectra from the fluorimeter's .dat files or text files, normalized within a chosen range on one, split or stacked y axes, and build Stern–Volmer plots from emission integrated over a window, with several series fitted at once.</span></summary>
+  {% include fluor.html %}
+</details>
+
 <details class="disclosure tool" id="tool-ir">
   <summary><span class="role">IR spectra plotter</span><span class="org">Plot Bruker OPUS, .txt and .dpt infrared spectra, converting between absorbance and transmittance, with wavenumber limits and a choice of which spectra to show.</span></summary>
   {% include irspec.html %}
